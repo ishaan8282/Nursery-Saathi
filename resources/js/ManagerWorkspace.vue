@@ -1,550 +1,1487 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+    import { computed, onMounted, reactive, ref } from 'vue';
 
-interface ManagerUser { name: string; nursery?: { name: string; slug: string } | null }
-interface Variety { id: number; fruit_type: string; name: string; is_active: boolean }
-interface Item {
-    id: number; variety: Variety; type: 'plant' | 'budwood'; age_label: string | null; unit: 'plant' | 'stick';
-    price: string; stock: number; reserved_stock: number; available_stock: number; pieces_per_bundle: number | null;
-    bundle_price: string | null; available_months: number[] | null; is_active: boolean;
-}
-interface Customer { id: number; name: string; phone: string; village_city: string | null; address: string | null; notes: string | null; aadhaar_masked: string | null; bookings_count: number }
-interface BookingLine { id: number; item_description: string; quantity: number; rate: string; line_total: string }
-interface Payment { id: number; amount: string; paid_at: string; method: string; reference: string | null; notes: string | null }
-interface Booking {
-    id: number; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
-    requirement_notes: string | null; status: 'new' | 'confirmed' | 'delivered' | 'cancelled'; total: string; paid: string; due: string;
-    customer: { id: number; name: string; phone: string }; lines: BookingLine[]; payments?: Payment[];
-}
-interface Page<T> { data: T[]; links: { next: string | null; prev: string | null }; meta: { current_page: number; last_page: number; total: number } }
-interface Report {
-    data: {
-        summary: { bookings_count: number; sales_revenue: string; payments_received: string; pending_dues: string };
-        monthly_bookings: { month: string; bookings_count: number }[];
-        top_products: { item_description: string; quantity_sold: number; sales_total: string }[];
-        low_stock: Item[];
-        sales: Booking[];
-    };
-    meta: { current_page: number; last_page: number; total: number };
-}
-
-const props = defineProps<{ user: ManagerUser }>();
-const emit = defineEmits<{ logout: [] }>();
-const sectionMatch = window.location.pathname.match(/^\/app\/manager(?:\/([^/]+))?/);
-const section = computed(() => sectionMatch?.[1] ?? 'stock');
-const menuItems = [
-    { key: 'stock', label: 'Stock & rates', icon: '📦', href: '/app/manager/stock' },
-    { key: 'varieties', label: 'Varieties', icon: '🌱', href: '/app/manager/varieties' },
-    { key: 'customers', label: 'Customers', icon: '👥', href: '/app/manager/customers' },
-    { key: 'bookings', label: 'Bookings', icon: '🧾', href: '/app/manager/bookings' },
-    { key: 'reports', label: 'Sales reports', icon: '📊', href: '/app/manager/reports' },
-];
-const monthOptions = [
-    { value: 1, label: 'Jan' }, { value: 2, label: 'Feb' }, { value: 3, label: 'Mar' }, { value: 4, label: 'Apr' },
-    { value: 5, label: 'May' }, { value: 6, label: 'Jun' }, { value: 7, label: 'Jul' }, { value: 8, label: 'Aug' },
-    { value: 9, label: 'Sep' }, { value: 10, label: 'Oct' }, { value: 11, label: 'Nov' }, { value: 12, label: 'Dec' },
-];
-const loading = ref(false);
-const saving = ref(false);
-const errorMessage = ref('');
-const successMessage = ref('');
-const varieties = ref<Variety[]>([]);
-const items = ref<Item[]>([]);
-const itemTotal = ref(0);
-const itemPage = ref(1);
-const itemLastPage = ref(1);
-const itemTypeFilter = ref<'all' | 'plant' | 'budwood'>('all');
-const itemSearch = ref('');
-const varietySearch = ref('');
-const showVarietyForm = ref(false);
-const varietyPage = ref(1);
-const varietyLastPage = ref(1);
-const varietyTotal = ref(0);
-const itemForm = reactive({ variety_id: 0, type: 'plant' as 'plant' | 'budwood', age_from: 1, age_to: null as number | null, price: 100, stock: 0, pieces_per_bundle: null as number | null, available_months: [] as number[] });
-const varietyForm = reactive({ fruit_type: 'apple', name: '' });
-const editingItemId = ref<number | null>(null);
-const itemEditForm = reactive({ price: 0, stock: 0, is_active: true, pieces_per_bundle: null as number | null, available_months: [] as number[] });
-const customers = ref<Customer[]>([]);
-const customerTotal = ref(0);
-const customerPage = ref(1);
-const customerLastPage = ref(1);
-const customerSearch = ref('');
-const customerFormOpen = ref(false);
-const customerForm = reactive({ name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
-const customerDetail = ref<Customer & { bookings?: Booking[] } | null>(null);
-const bookingItems = ref<Item[]>([]);
-const bookingCustomerSearch = ref('');
-const customerMatches = ref<Customer[]>([]);
-const selectedCustomer = ref<Customer | null>(null);
-const newBookingCustomer = ref(false);
-const bookingCustomerForm = reactive({ name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
-const bookingLines = ref([{ nursery_item_id: 0, quantity: 1 }]);
-const bookingForm = reactive({ booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
-const bookings = ref<Booking[]>([]);
-const bookingTotal = ref(0);
-const bookingPage = ref(1);
-const bookingLastPage = ref(1);
-const bookingStatusFilter = ref('all');
-const bookingSearch = ref('');
-const paymentBookingId = ref<number | null>(null);
-const paymentForm = reactive({ amount: 0, paid_at: new Date().toISOString().slice(0, 10), method: 'cash', reference: '', notes: '' });
-const report = ref<Report | null>(null);
-const reportFrom = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
-const reportTo = ref(new Date().toISOString().slice(0, 10));
-const reportPage = ref(1);
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
-let latestLoad = 0;
-
-const bookingEstimate = computed(() => bookingLines.value.reduce((total, line) => {
-    const item = bookingItems.value.find((entry) => entry.id === line.nursery_item_id);
-
-    return total + (item ? Number(item.price) * line.quantity : 0);
-}, 0));
-const reportExportUrl = computed(() => `/api/reports/sales/export?from=${encodeURIComponent(reportFrom.value)}&to=${encodeURIComponent(reportTo.value)}`);
-
-function csrfToken(): string {
-    const entry = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
-    return entry ? decodeURIComponent(entry.slice('XSRF-TOKEN='.length)) : '';
-}
-
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
-    const headers = new Headers(options.headers);
-    headers.set('Accept', 'application/json');
-    if (options.body) {
-        headers.set('Content-Type', 'application/json');
-        const token = csrfToken();
-        if (token) headers.set('X-XSRF-TOKEN', token);
+    interface ManagerUser { name: string; nursery?: { name: string; slug: string } | null }
+    interface Variety { id: number; fruit_type: string; name: string; is_active: boolean }
+    interface Item {
+        id: number; variety: Variety; type: 'plant' | 'budwood'; age_label: string | null; unit: 'plant' | 'stick';
+        price: string; stock: number; reserved_stock: number; available_stock: number; pieces_per_bundle: number | null;
+        bundle_price: string | null; available_months: number[] | null; is_active: boolean;
     }
-    const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
-    const payload = response.status === 204 ? null : await response.json().catch(() => null);
-    if (!response.ok) {
-        const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
-        throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
+    interface Customer { id: number; name: string; phone: string; village_city: string | null; address: string | null; notes: string | null; aadhaar_masked: string | null; bookings_count: number }
+    interface BookingLine { id: number; item_description: string; quantity: number; rate: string; line_total: string }
+    interface Payment { id: number; amount: string; paid_at: string; method: string; reference: string | null; notes: string | null }
+    interface Booking {
+        id: number; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
+        requirement_notes: string | null; status: 'new' | 'confirmed' | 'delivered' | 'cancelled'; total: string; paid: string; due: string;
+        customer: { id: number; name: string; phone: string }; lines: BookingLine[]; payments?: Payment[];
     }
-    return payload as T;
-}
-
-function showSuccess(message: string): void {
-    successMessage.value = message;
-    window.setTimeout(() => { if (successMessage.value === message) successMessage.value = ''; }, 5000);
-}
-
-function formatInr(value: string | number): string {
-    return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(value));
-}
-
-async function loadVarieties(page = 1, perPage = 30): Promise<void> {
-    const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
-    if (varietySearch.value.trim()) query.set('search', varietySearch.value.trim());
-    const result = await request<Page<Variety>>(`/api/varieties?${query.toString()}`);
-    varieties.value = result.data;
-    varietyPage.value = result.meta.current_page;
-    varietyLastPage.value = result.meta.last_page;
-    varietyTotal.value = result.meta.total;
-    if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
-}
-
-async function loadItems(page = itemPage.value): Promise<void> {
-    const requestId = ++latestLoad;
-    loading.value = true;
-    errorMessage.value = '';
-    try {
-        const query = new URLSearchParams({ page: String(page), per_page: '10' });
-        if (itemTypeFilter.value !== 'all') query.set('type', itemTypeFilter.value);
-        if (itemSearch.value.trim()) query.set('search', itemSearch.value.trim());
-        const result = await request<Page<Item>>(`/api/items?${query.toString()}`);
-        if (requestId !== latestLoad) return;
-        items.value = result.data;
-        itemTotal.value = result.meta.total;
-        itemPage.value = result.meta.current_page;
-        itemLastPage.value = result.meta.last_page;
-    } catch (error) {
-        if (requestId === latestLoad) errorMessage.value = error instanceof Error ? error.message : 'Stock list load nahi hui.';
-    } finally {
-        if (requestId === latestLoad) loading.value = false;
+    interface Page<T> { data: T[]; links: { next: string | null; prev: string | null }; meta: { current_page: number; last_page: number; total: number } }
+    interface Report {
+        data: {
+            summary: { bookings_count: number; sales_revenue: string; payments_received: string; pending_dues: string };
+            monthly_bookings: { month: string; bookings_count: number }[];
+            top_products: { item_description: string; quantity_sold: number; sales_total: string }[];
+            low_stock: Item[];
+            sales: Booking[];
+        };
+        meta: { current_page: number; last_page: number; total: number };
     }
-}
 
-async function loadStockPage(): Promise<void> {
-    await Promise.all([loadItems(), loadVarieties(1, 100)]);
-}
+    const props = defineProps<{ user: ManagerUser }>();
+    const emit = defineEmits<{ logout: [] }>();
+    const sectionMatch = window.location.pathname.match(/^\/app\/manager(?:\/([^/]+))?/);
+    const section = computed(() => sectionMatch?.[1] ?? 'stock');
+    const menuItems = [
+        { key: 'stock', label: 'Stock & rates', icon: '📦', href: '/app/manager/stock' },
+        { key: 'varieties', label: 'Varieties', icon: '🌱', href: '/app/manager/varieties' },
+        { key: 'customers', label: 'Customers', icon: '👥', href: '/app/manager/customers' },
+        { key: 'bookings', label: 'Bookings', icon: '🧾', href: '/app/manager/bookings' },
+        { key: 'reports', label: 'Sales reports', icon: '📊', href: '/app/manager/reports' },
+    ];
+    const monthOptions = [
+        { value: 1, label: 'Jan' }, { value: 2, label: 'Feb' }, { value: 3, label: 'Mar' }, { value: 4, label: 'Apr' },
+        { value: 5, label: 'May' }, { value: 6, label: 'Jun' }, { value: 7, label: 'Jul' }, { value: 8, label: 'Aug' },
+        { value: 9, label: 'Sep' }, { value: 10, label: 'Oct' }, { value: 11, label: 'Nov' }, { value: 12, label: 'Dec' },
+    ];
+    const loading = ref(false);
+    const saving = ref(false);
+    const errorMessage = ref('');
+    const successMessage = ref('');
+    const varieties = ref<Variety[]>([]);
+    const fruitTypes = ref<string[]>([]);
+    const items = ref<Item[]>([]);
+    const itemTotal = ref(0);
+    const itemPage = ref(1);
+    const itemLastPage = ref(1);
+    const itemTypeFilter = ref<'all' | 'plant' | 'budwood'>('all');
+    const itemSearch = ref('');
+    const varietySearch = ref('');
+    const showVarietyForm = ref(false);
+    const varietyPage = ref(1);
+    const varietyLastPage = ref(1);
+    const varietyTotal = ref(0);
+    const itemForm = reactive({ variety_id: 0, type: 'plant' as 'plant' | 'budwood', age_from: 1, age_to: null as number | null, price: 100, stock: 0, pieces_per_bundle: null as number | null, available_months: [] as number[] });
+    const varietyForm = reactive({ fruit_type: 'apple', name: '' });
+    const newFruitType = ref('');
+    const editingItemId = ref<number | null>(null);
+    const itemEditForm = reactive({ price: 0, stock: 0, is_active: true, pieces_per_bundle: null as number | null, available_months: [] as number[] });
+    const customers = ref<Customer[]>([]);
+    const customerTotal = ref(0);
+    const customerPage = ref(1);
+    const customerLastPage = ref(1);
+    const customerSearch = ref('');
+    const customerFormOpen = ref(false);
+    const customerForm = reactive({ name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
+    const customerDetail = ref<Customer & { bookings?: Booking[] } | null>(null);
+    const bookingItems = ref<Item[]>([]);
+    const bookingCustomerSearch = ref('');
+    const customerMatches = ref<Customer[]>([]);
+    const selectedCustomer = ref<Customer | null>(null);
+    const newBookingCustomer = ref(false);
+    const bookingCustomerForm = reactive({ name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
+    const bookingLines = ref([{ nursery_item_id: 0, quantity: 1 }]);
+    const bookingForm = reactive({ booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
+    const bookings = ref<Booking[]>([]);
+    const bookingTotal = ref(0);
+    const bookingPage = ref(1);
+    const bookingLastPage = ref(1);
+    const bookingStatusFilter = ref('all');
+    const bookingSearch = ref('');
+    const paymentBookingId = ref<number | null>(null);
+    const paymentForm = reactive({ amount: 0, paid_at: new Date().toISOString().slice(0, 10), method: 'cash', reference: '', notes: '' });
+    const report = ref<Report | null>(null);
+    const reportFrom = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
+    const reportTo = ref(new Date().toISOString().slice(0, 10));
+    const reportPage = ref(1);
+    let searchTimer: ReturnType<typeof setTimeout> | undefined;
+    let latestLoad = 0;
 
-function searchItems(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { itemPage.value = 1; void loadItems(1); }, 300);
-}
+    const bookingEstimate = computed(() => bookingLines.value.reduce((total, line) => {
+        const item = bookingItems.value.find((entry) => entry.id === line.nursery_item_id);
 
-function setItemTypeFilter(filter: 'all' | 'plant' | 'budwood'): void {
-    itemTypeFilter.value = filter;
-    itemPage.value = 1;
-    void loadItems(1);
-}
+        return total + (item ? Number(item.price) * line.quantity : 0);
+    }, 0));
+    const reportExportUrl = computed(() => `/api/reports/sales/export?from=${encodeURIComponent(reportFrom.value)}&to=${encodeURIComponent(reportTo.value)}`);
 
-function searchVarietyList(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { void loadVarieties(1); }, 300);
-}
+    function csrfToken(): string {
+        const entry = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
+        return entry ? decodeURIComponent(entry.slice('XSRF-TOKEN='.length)) : '';
+    }
 
-function searchBookingList(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { void loadBookings(1); }, 300);
-}
-
-async function saveItem(): Promise<void> {
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        const payload: Record<string, unknown> = { variety_id: itemForm.variety_id, type: itemForm.type, price: itemForm.price, stock: itemForm.stock };
-        if (itemForm.type === 'plant') {
-            payload.age_from = itemForm.age_from;
-            payload.age_to = itemForm.age_to;
-        } else {
-            payload.pieces_per_bundle = itemForm.pieces_per_bundle;
-            payload.available_months = itemForm.available_months;
+    async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+        const headers = new Headers(options.headers);
+        headers.set('Accept', 'application/json');
+        if (options.body) {
+            headers.set('Content-Type', 'application/json');
+            const token = csrfToken();
+            if (token) headers.set('X-XSRF-TOKEN', token);
         }
-        await request('/api/items', { method: 'POST', body: JSON.stringify(payload) });
-        Object.assign(itemForm, { type: 'plant', age_from: 1, age_to: null, price: 100, stock: 0, pieces_per_bundle: null, available_months: [] });
-        itemPage.value = 1;
-        showSuccess('Stock item add ho gaya hai.');
-        await loadItems(1);
-    } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Stock item save nahi hua.';
-    } finally {
-        saving.value = false;
-    }
-}
-
-function editItem(item: Item): void {
-    editingItemId.value = item.id;
-    Object.assign(itemEditForm, { price: Number(item.price), stock: item.stock, is_active: item.is_active, pieces_per_bundle: item.pieces_per_bundle, available_months: item.available_months ?? [] });
-}
-
-async function updateItem(item: Item): Promise<void> {
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(itemEditForm) });
-        editingItemId.value = null;
-        showSuccess('Price aur stock update ho gaya hai.');
-        await loadItems();
-    } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Item update nahi hua.';
-    } finally { saving.value = false; }
-}
-
-async function toggleItem(item: Item): Promise<void> {
-    const nextActive = !item.is_active;
-    if (!window.confirm(`${item.variety.name} ko ${nextActive ? 'show' : 'hide'} karein?`)) return;
-    try {
-        await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
-        await loadItems();
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item status update nahi hua.'; }
-}
-
-async function deleteItem(item: Item): Promise<void> {
-    if (!window.confirm(`${item.variety.name} ${item.age_label ?? 'budwood'} item delete karein?`)) return;
-    try {
-        await request(`/api/items/${item.id}`, { method: 'DELETE' });
-        showSuccess('Item delete ho gaya hai.');
-        await loadItems();
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item delete nahi hua.'; }
-}
-
-async function saveVariety(): Promise<void> {
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        await request('/api/varieties', { method: 'POST', body: JSON.stringify(varietyForm) });
-        varietyForm.name = '';
-        showSuccess('Variety master mein add ho gayi. Ab is variety ka stock item bana sakte hain.');
-        await loadVarieties(1);
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.'; }
-    finally { saving.value = false; }
-}
-
-async function loadCustomers(page = customerPage.value): Promise<void> {
-    loading.value = true;
-    errorMessage.value = '';
-    try {
-        const query = new URLSearchParams({ page: String(page), per_page: '10' });
-        if (customerSearch.value.trim()) query.set('search', customerSearch.value.trim());
-        const result = await request<Page<Customer>>(`/api/customers?${query.toString()}`);
-        customers.value = result.data;
-        customerPage.value = result.meta.current_page;
-        customerLastPage.value = result.meta.last_page;
-        customerTotal.value = result.meta.total;
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customers load nahi hue.'; }
-    finally { loading.value = false; }
-}
-
-function searchCustomers(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { customerPage.value = 1; void loadCustomers(1); }, 300);
-}
-
-async function createCustomer(form: typeof customerForm | typeof bookingCustomerForm): Promise<Customer | null> {
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        const result = await request<{ data: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(form) });
-        showSuccess('Customer save ho gaya hai.');
-        if (section.value === 'customers') {
-            Object.assign(customerForm, { name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
-            customerFormOpen.value = false;
-            await loadCustomers(1);
+        const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
+        const payload = response.status === 204 ? null : await response.json().catch(() => null);
+        if (!response.ok) {
+            const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
+            throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
         }
-        return result.data;
-    } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Customer save nahi hua.';
-        return null;
-    } finally { saving.value = false; }
-}
+        return payload as T;
+    }
 
-async function showCustomer(customer: Customer): Promise<void> {
-    try {
-        const result = await request<{ data: Customer & { bookings?: Booking[] } }>(`/api/customers/${customer.id}`);
-        customerDetail.value = result.data;
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer details load nahi hue.'; }
-}
+    function showSuccess(message: string): void {
+        successMessage.value = message;
+        window.setTimeout(() => { if (successMessage.value === message) successMessage.value = ''; }, 5000);
+    }
 
-async function loadBookingChoices(): Promise<void> {
-    const [itemResult, varietyResult] = await Promise.all([
-        request<Page<Item>>('/api/items?per_page=100&is_active=true'),
-        request<Page<Variety>>('/api/varieties?per_page=100'),
-    ]);
-    bookingItems.value = itemResult.data.filter((item) => item.available_stock > 0);
-    varieties.value = varietyResult.data;
-}
+    function formatInr(value: string | number): string {
+        return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(value));
+    }
 
-function searchBookingCustomers(): void {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(async () => {
-        if (bookingCustomerSearch.value.trim().length < 3) { customerMatches.value = []; return; }
+    async function loadVarieties(page = 1, perPage = 30): Promise<void> {
+        const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
+        if (varietySearch.value.trim()) query.set('search', varietySearch.value.trim());
+        const result = await request<Page<Variety>>(`/api/varieties?${query.toString()}`);
+        varieties.value = result.data;
+        varietyPage.value = result.meta.current_page;
+        varietyLastPage.value = result.meta.last_page;
+        varietyTotal.value = result.meta.total;
+        if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
+    }
+
+    async function loadFruitTypes(): Promise<void> {
+        const result = await request<{ data: string[] }>('/api/fruit-types');
+        fruitTypes.value = result.data;
+
+        if (!fruitTypes.value.includes(varietyForm.fruit_type)) {
+            varietyForm.fruit_type = fruitTypes.value[0] ?? '__new__';
+        }
+    }
+
+    async function loadItems(page = itemPage.value): Promise<void> {
+        const requestId = ++latestLoad;
+        loading.value = true;
+        errorMessage.value = '';
         try {
-            const query = new URLSearchParams({ search: bookingCustomerSearch.value.trim(), per_page: '10' });
+            const query = new URLSearchParams({ page: String(page), per_page: '10' });
+            if (itemTypeFilter.value !== 'all') query.set('type', itemTypeFilter.value);
+            if (itemSearch.value.trim()) query.set('search', itemSearch.value.trim());
+            const result = await request<Page<Item>>(`/api/items?${query.toString()}`);
+            if (requestId !== latestLoad) return;
+            items.value = result.data;
+            itemTotal.value = result.meta.total;
+            itemPage.value = result.meta.current_page;
+            itemLastPage.value = result.meta.last_page;
+        } catch (error) {
+            if (requestId === latestLoad) errorMessage.value = error instanceof Error ? error.message : 'Stock list load nahi hui.';
+        } finally {
+            if (requestId === latestLoad) loading.value = false;
+        }
+    }
+
+    async function loadStockPage(): Promise<void> {
+        await Promise.all([loadItems(), loadVarieties(1, 100)]);
+    }
+
+    function searchItems(): void {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { itemPage.value = 1; void loadItems(1); }, 300);
+    }
+
+    function setItemTypeFilter(filter: 'all' | 'plant' | 'budwood'): void {
+        itemTypeFilter.value = filter;
+        itemPage.value = 1;
+        void loadItems(1);
+    }
+
+    function searchVarietyList(): void {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { void loadVarieties(1); }, 300);
+    }
+
+    function searchBookingList(): void {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { void loadBookings(1); }, 300);
+    }
+
+    async function saveItem(): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            const payload: Record<string, unknown> = { variety_id: itemForm.variety_id, type: itemForm.type, price: itemForm.price, stock: itemForm.stock };
+            if (itemForm.type === 'plant') {
+                payload.age_from = itemForm.age_from;
+                payload.age_to = itemForm.age_to;
+            } else {
+                payload.pieces_per_bundle = itemForm.pieces_per_bundle;
+                payload.available_months = itemForm.available_months;
+            }
+            await request('/api/items', { method: 'POST', body: JSON.stringify(payload) });
+            Object.assign(itemForm, { type: 'plant', age_from: 1, age_to: null, price: 100, stock: 0, pieces_per_bundle: null, available_months: [] });
+            itemPage.value = 1;
+            showSuccess('Stock item add ho gaya hai.');
+            await loadItems(1);
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Stock item save nahi hua.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    function editItem(item: Item): void {
+        editingItemId.value = item.id;
+        Object.assign(itemEditForm, { price: Number(item.price), stock: item.stock, is_active: item.is_active, pieces_per_bundle: item.pieces_per_bundle, available_months: item.available_months ?? [] });
+    }
+
+    async function updateItem(item: Item): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(itemEditForm) });
+            editingItemId.value = null;
+            showSuccess('Price aur stock update ho gaya hai.');
+            await loadItems();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Item update nahi hua.';
+        } finally { saving.value = false; }
+    }
+
+    async function toggleItem(item: Item): Promise<void> {
+        const nextActive = !item.is_active;
+        if (!window.confirm(`${item.variety.name} ko ${nextActive ? 'show' : 'hide'} karein?`)) return;
+        try {
+            await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
+            await loadItems();
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item status update nahi hua.'; }
+    }
+
+    async function deleteItem(item: Item): Promise<void> {
+        if (!window.confirm(`${item.variety.name} ${item.age_label ?? 'budwood'} item delete karein?`)) return;
+        try {
+            await request(`/api/items/${item.id}`, { method: 'DELETE' });
+            showSuccess('Item delete ho gaya hai.');
+            await loadItems();
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item delete nahi hua.'; }
+    }
+
+    async function saveVariety(): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            const fruitType = varietyForm.fruit_type === '__new__' ? newFruitType.value.trim() : varietyForm.fruit_type;
+            await request('/api/varieties', { method: 'POST', body: JSON.stringify({ ...varietyForm, fruit_type: fruitType }) });
+            varietyForm.name = '';
+            newFruitType.value = '';
+            showSuccess('Variety master mein add ho gayi. Ab is variety ka stock item bana sakte hain.');
+            await Promise.all([loadVarieties(1), loadFruitTypes()]);
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.'; }
+        finally { saving.value = false; }
+    }
+
+    async function loadCustomers(page = customerPage.value): Promise<void> {
+        loading.value = true;
+        errorMessage.value = '';
+        try {
+            const query = new URLSearchParams({ page: String(page), per_page: '10' });
+            if (customerSearch.value.trim()) query.set('search', customerSearch.value.trim());
             const result = await request<Page<Customer>>(`/api/customers?${query.toString()}`);
-            customerMatches.value = result.data;
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer search nahi hui.'; }
-    }, 250);
-}
+            customers.value = result.data;
+            customerPage.value = result.meta.current_page;
+            customerLastPage.value = result.meta.last_page;
+            customerTotal.value = result.meta.total;
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customers load nahi hue.'; }
+        finally { loading.value = false; }
+    }
 
-function selectCustomer(customer: Customer): void {
-    selectedCustomer.value = customer;
-    bookingCustomerSearch.value = `${customer.name} · ${customer.phone}`;
-    customerMatches.value = [];
-    newBookingCustomer.value = false;
-}
+    function searchCustomers(): void {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => { customerPage.value = 1; void loadCustomers(1); }, 300);
+    }
 
-async function saveNewBookingCustomer(): Promise<void> {
-    const customer = await createCustomer(bookingCustomerForm);
-    if (!customer) return;
-    selectedCustomer.value = customer;
-    bookingCustomerSearch.value = `${customer.name} · ${customer.phone}`;
-    newBookingCustomer.value = false;
-    Object.assign(bookingCustomerForm, { name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
-}
+    async function createCustomer(form: typeof customerForm | typeof bookingCustomerForm): Promise<Customer | null> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            const result = await request<{ data: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(form) });
+            showSuccess('Customer save ho gaya hai.');
+            if (section.value === 'customers') {
+                Object.assign(customerForm, { name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
+                customerFormOpen.value = false;
+                await loadCustomers(1);
+            }
+            return result.data;
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Customer save nahi hua.';
+            return null;
+        } finally { saving.value = false; }
+    }
 
-function addBookingLine(): void { bookingLines.value.push({ nursery_item_id: 0, quantity: 1 }); }
-function removeBookingLine(index: number): void { if (bookingLines.value.length > 1) bookingLines.value.splice(index, 1); }
+    async function showCustomer(customer: Customer): Promise<void> {
+        try {
+            const result = await request<{ data: Customer & { bookings?: Booking[] } }>(`/api/customers/${customer.id}`);
+            customerDetail.value = result.data;
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer details load nahi hue.'; }
+    }
 
-async function loadBookings(page = bookingPage.value): Promise<void> {
-    loading.value = true;
-    errorMessage.value = '';
-    try {
-        const query = new URLSearchParams({ page: String(page), per_page: '10' });
-        if (bookingStatusFilter.value !== 'all') query.set('status', bookingStatusFilter.value);
-        if (bookingSearch.value.trim()) query.set('search', bookingSearch.value.trim());
-        const result = await request<Page<Booking>>(`/api/bookings?${query.toString()}`);
-        bookings.value = result.data;
-        bookingPage.value = result.meta.current_page;
-        bookingLastPage.value = result.meta.last_page;
-        bookingTotal.value = result.meta.total;
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Bookings load nahi hui.'; }
-    finally { loading.value = false; }
-}
+    async function loadBookingChoices(): Promise<void> {
+        const [itemResult, varietyResult] = await Promise.all([
+            request<Page<Item>>('/api/items?per_page=100&is_active=true'),
+            request<Page<Variety>>('/api/varieties?per_page=100'),
+        ]);
+        bookingItems.value = itemResult.data.filter((item) => item.available_stock > 0);
+        varieties.value = varietyResult.data;
+    }
 
-async function saveBooking(): Promise<void> {
-    if (!selectedCustomer.value) { errorMessage.value = 'Pehle customer select ya add karein.'; return; }
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        await request('/api/bookings', {
-            method: 'POST',
-            body: JSON.stringify({
-                customer_id: selectedCustomer.value.id,
-                booking_date: bookingForm.booking_date,
-                expected_delivery_date: bookingForm.expected_delivery_date || null,
-                requirement_notes: bookingForm.requirement_notes || null,
-                lines: bookingLines.value,
-            }),
-        });
-        selectedCustomer.value = null;
-        bookingCustomerSearch.value = '';
-        Object.assign(bookingForm, { booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
-        bookingLines.value = [{ nursery_item_id: 0, quantity: 1 }];
-        showSuccess('Booking save ho gayi. Confirm karne par stock reserve hoga.');
-        await loadBookings(1);
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking save nahi hui.'; }
-    finally { saving.value = false; }
-}
+    function searchBookingCustomers(): void {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(async () => {
+            if (bookingCustomerSearch.value.trim().length < 3) { customerMatches.value = []; return; }
+            try {
+                const query = new URLSearchParams({ search: bookingCustomerSearch.value.trim(), per_page: '10' });
+                const result = await request<Page<Customer>>(`/api/customers?${query.toString()}`);
+                customerMatches.value = result.data;
+            } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer search nahi hui.'; }
+        }, 250);
+    }
 
-async function updateBookingStatus(booking: Booking, status: 'confirmed' | 'delivered' | 'cancelled'): Promise<void> {
-    const prompt = status === 'confirmed' ? 'Booking confirm karke stock reserve karein?' : status === 'delivered' ? 'Delivered mark karke stock deduct karein?' : 'Booking cancel karke reservation release karein?';
-    if (!window.confirm(prompt)) return;
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        await request(`/api/bookings/${booking.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
-        showSuccess(status === 'confirmed' ? 'Booking confirm hui; stock reserve ho gaya.' : status === 'delivered' ? 'Delivery save hui; stock update ho gaya.' : 'Booking cancel hui; stock reservation release ho gaya.');
-        await loadBookings();
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking status update nahi hua.'; }
-    finally { saving.value = false; }
-}
+    function selectCustomer(customer: Customer): void {
+        selectedCustomer.value = customer;
+        bookingCustomerSearch.value = `${customer.name} · ${customer.phone}`;
+        customerMatches.value = [];
+        newBookingCustomer.value = false;
+    }
 
-function openPayment(booking: Booking): void {
-    paymentBookingId.value = booking.id;
-    paymentForm.amount = Number(booking.due);
-    paymentForm.paid_at = new Date().toISOString().slice(0, 10);
-    paymentForm.method = 'cash';
-    paymentForm.reference = '';
-    paymentForm.notes = '';
-}
+    async function saveNewBookingCustomer(): Promise<void> {
+        const customer = await createCustomer(bookingCustomerForm);
+        if (!customer) return;
+        selectedCustomer.value = customer;
+        bookingCustomerSearch.value = `${customer.name} · ${customer.phone}`;
+        newBookingCustomer.value = false;
+        Object.assign(bookingCustomerForm, { name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
+    }
 
-async function savePayment(): Promise<void> {
-    if (paymentBookingId.value === null) return;
-    saving.value = true;
-    errorMessage.value = '';
-    try {
-        await request(`/api/bookings/${paymentBookingId.value}/payments`, { method: 'POST', body: JSON.stringify(paymentForm) });
-        paymentBookingId.value = null;
-        showSuccess('Payment entry save ho gayi.');
-        await loadBookings();
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Payment save nahi hui.'; }
-    finally { saving.value = false; }
-}
+    function addBookingLine(): void { bookingLines.value.push({ nursery_item_id: 0, quantity: 1 }); }
+    function removeBookingLine(index: number): void { if (bookingLines.value.length > 1) bookingLines.value.splice(index, 1); }
 
-async function loadReport(page = reportPage.value): Promise<void> {
-    loading.value = true;
-    errorMessage.value = '';
-    try {
-        const query = new URLSearchParams({ from: reportFrom.value, to: reportTo.value, page: String(page), per_page: '10' });
-        report.value = await request<Report>(`/api/reports/sales?${query.toString()}`);
-        reportPage.value = report.value.meta.current_page;
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Report load nahi hui.'; }
-    finally { loading.value = false; }
-}
+    async function loadBookings(page = bookingPage.value): Promise<void> {
+        loading.value = true;
+        errorMessage.value = '';
+        try {
+            const query = new URLSearchParams({ page: String(page), per_page: '10' });
+            if (bookingStatusFilter.value !== 'all') query.set('status', bookingStatusFilter.value);
+            if (bookingSearch.value.trim()) query.set('search', bookingSearch.value.trim());
+            const result = await request<Page<Booking>>(`/api/bookings?${query.toString()}`);
+            bookings.value = result.data;
+            bookingPage.value = result.meta.current_page;
+            bookingLastPage.value = result.meta.last_page;
+            bookingTotal.value = result.meta.total;
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Bookings load nahi hui.'; }
+        finally { loading.value = false; }
+    }
 
-onMounted(async () => {
-    try {
-        if (section.value === 'stock') await loadStockPage();
-        else if (section.value === 'varieties') await loadVarieties();
-        else if (section.value === 'customers') await loadCustomers(1);
-        else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
-        else if (section.value === 'reports') await loadReport(1);
-        else window.location.replace('/app/manager/stock');
-    } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui.'; }
-});
+    async function saveBooking(): Promise<void> {
+        if (!selectedCustomer.value) { errorMessage.value = 'Pehle customer select ya add karein.'; return; }
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request('/api/bookings', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customer_id: selectedCustomer.value.id,
+                    booking_date: bookingForm.booking_date,
+                    expected_delivery_date: bookingForm.expected_delivery_date || null,
+                    requirement_notes: bookingForm.requirement_notes || null,
+                    lines: bookingLines.value,
+                }),
+            });
+            selectedCustomer.value = null;
+            bookingCustomerSearch.value = '';
+            Object.assign(bookingForm, { booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
+            bookingLines.value = [{ nursery_item_id: 0, quantity: 1 }];
+            showSuccess('Booking save ho gayi. Confirm karne par stock reserve hoga.');
+            await loadBookings(1);
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking save nahi hui.'; }
+        finally { saving.value = false; }
+    }
+
+    async function updateBookingStatus(booking: Booking, status: 'confirmed' | 'delivered' | 'cancelled'): Promise<void> {
+        const prompt = status === 'confirmed' ? 'Booking confirm karke stock reserve karein?' : status === 'delivered' ? 'Delivered mark karke stock deduct karein?' : 'Booking cancel karke reservation release karein?';
+        if (!window.confirm(prompt)) return;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/bookings/${booking.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+            showSuccess(status === 'confirmed' ? 'Booking confirm hui; stock reserve ho gaya.' : status === 'delivered' ? 'Delivery save hui; stock update ho gaya.' : 'Booking cancel hui; stock reservation release ho gaya.');
+            await loadBookings();
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking status update nahi hua.'; }
+        finally { saving.value = false; }
+    }
+
+    function openPayment(booking: Booking): void {
+        paymentBookingId.value = booking.id;
+        paymentForm.amount = Number(booking.due);
+        paymentForm.paid_at = new Date().toISOString().slice(0, 10);
+        paymentForm.method = 'cash';
+        paymentForm.reference = '';
+        paymentForm.notes = '';
+    }
+
+    async function savePayment(): Promise<void> {
+        if (paymentBookingId.value === null) return;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/bookings/${paymentBookingId.value}/payments`, { method: 'POST', body: JSON.stringify(paymentForm) });
+            paymentBookingId.value = null;
+            showSuccess('Payment entry save ho gayi.');
+            await loadBookings();
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Payment save nahi hui.'; }
+        finally { saving.value = false; }
+    }
+
+    async function loadReport(page = reportPage.value): Promise<void> {
+        loading.value = true;
+        errorMessage.value = '';
+        try {
+            const query = new URLSearchParams({ from: reportFrom.value, to: reportTo.value, page: String(page), per_page: '10' });
+            report.value = await request<Report>(`/api/reports/sales?${query.toString()}`);
+            reportPage.value = report.value.meta.current_page;
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Report load nahi hui.'; }
+        finally { loading.value = false; }
+    }
+
+    onMounted(async () => {
+        try {
+            if (section.value === 'stock') await loadStockPage();
+                            else if (section.value === 'varieties') await Promise.all([loadVarieties(), loadFruitTypes()]);
+            else if (section.value === 'customers') await loadCustomers(1);
+            else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
+            else if (section.value === 'reports') await loadReport(1);
+            else window.location.replace('/app/manager/stock');
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui.'; }
+    });
 </script>
 
 <template>
     <div class="min-h-screen bg-stone-50">
         <header class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3 sm:px-6 lg:px-8">
             <div class="flex min-w-0 items-center gap-3">
-                <span class="grid size-10 shrink-0 place-items-center rounded-2xl bg-emerald-800 text-xl text-white" aria-hidden="true">✿</span>
-                <div class="min-w-0"><p class="truncate font-bold text-emerald-950">{{ props.user.nursery?.name ?? 'Nursery Saathi' }}</p><p class="text-xs text-stone-600">Owner panel</p></div>
+                <span
+                    class="grid size-10 shrink-0 place-items-center rounded-2xl bg-emerald-800 text-xl text-white"
+                    aria-hidden="true"
+                >✿</span>
+                <div class="min-w-0">
+                    <p class="truncate font-bold text-emerald-950">{{ props.user.nursery?.name ?? 'Nursery Saathi' }}</p>
+                    <p class="text-xs text-stone-600">Owner panel</p>
+                </div>
             </div>
             <div class="flex items-center gap-2">
-                <a v-if="props.user.nursery?.slug" :href="`/n/${props.user.nursery.slug}`" target="_blank" rel="noopener" class="inline-flex min-h-11 items-center rounded-xl border border-stone-300 px-3 text-xs font-bold sm:text-sm">Public page</a>
-                <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm font-bold" @click="emit('logout')">Sign out</button>
+                <a
+                    v-if="props.user.nursery?.slug"
+                    :href="`/n/${props.user.nursery.slug}`"
+                    target="_blank"
+                    rel="noopener"
+                    class="inline-flex min-h-11 items-center rounded-xl border border-stone-300 px-3 text-xs font-bold sm:text-sm"
+                >Public page</a>
+                <button
+                    type="button"
+                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm font-bold"
+                    @click="emit('logout')"
+                >Sign out</button>
             </div>
         </header>
 
         <div class="mx-auto grid w-full max-w-7xl gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-7 lg:px-8 lg:py-7">
             <aside class="h-fit rounded-2xl border border-stone-200 bg-white p-2 lg:sticky lg:top-6 lg:p-3">
-                <nav class="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1" aria-label="Owner menu">
-                    <a v-for="item in menuItems" :key="item.key" :href="item.href" :aria-current="section === item.key ? 'page' : undefined" class="flex min-h-11 items-center gap-2 rounded-xl px-2 text-xs font-bold sm:px-3 sm:text-sm" :class="section === item.key ? 'bg-emerald-50 text-emerald-950' : 'text-stone-600 hover:bg-stone-50'"><span aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span></a>
+                <nav
+                    class="grid grid-cols-2 gap-1 sm:grid-cols-3 lg:grid-cols-1"
+                    aria-label="Owner menu"
+                >
+                    <a
+                        v-for="item in menuItems"
+                        :key="item.key"
+                        :href="item.href"
+                        :aria-current="section === item.key ? 'page' : undefined"
+                        class="flex min-h-11 items-center gap-2 rounded-xl px-2 text-xs font-bold sm:px-3 sm:text-sm"
+                        :class="section === item.key ? 'bg-emerald-50 text-emerald-950' : 'text-stone-600 hover:bg-stone-50'"
+                    ><span aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span></a>
                 </nav>
             </aside>
 
             <main class="min-w-0">
-                <div v-if="successMessage" class="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950" role="status"><span>{{ successMessage }}</span><button type="button" aria-label="Dismiss message" @click="successMessage = ''">×</button></div>
-                <p v-if="errorMessage" class="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-900" role="alert">{{ errorMessage }}</p>
+                <div
+                    v-if="successMessage"
+                    class="mb-4 flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-950"
+                    role="status"
+                ><span>{{ successMessage }}</span><button
+                        type="button"
+                        aria-label="Dismiss message"
+                        @click="successMessage = ''"
+                    >×</button></div>
+                <p
+                    v-if="errorMessage"
+                    class="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-900"
+                    role="alert"
+                >{{ errorMessage }}</p>
 
-                <section v-if="section === 'stock'" class="grid content-start gap-5">
-                    <div><p class="text-sm font-semibold text-emerald-800">Namaste, {{ props.user.name }}</p><h1 class="mt-1 text-3xl font-bold tracking-tight">Stock & rates</h1><p class="mt-1 text-sm text-stone-600">Stock sirf aapko dikhta hai. Public page par quantity nahi dikhegi.</p></div>
-                    <div class="grid items-start gap-5 xl:grid-cols-[minmax(17rem,0.75fr)_minmax(0,1.25fr)]">
-                        <form class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5" @submit.prevent="saveItem">
-                            <div><h2 class="text-lg font-bold">Add stock item</h2><p class="text-sm text-stone-600">Har age ya budwood ko alag item rakhein.</p></div>
-                            <label class="grid gap-1.5 text-sm font-bold">Variety
-                                <select v-model.number="itemForm.variety_id" required class="min-h-12 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"><option :value="0" disabled>Select variety</option><option v-for="variety in varieties" :key="variety.id" :value="variety.id">{{ variety.fruit_type }} · {{ variety.name }}</option></select>
-                            </label>
-                            <a href="/app/manager/varieties" class="text-sm font-bold text-emerald-900 underline underline-offset-2">Variety nahi mili? Add variety</a>
-                            <div class="grid grid-cols-2 gap-2 rounded-xl bg-white p-1"><button type="button" class="min-h-10 rounded-lg text-sm font-bold" :class="itemForm.type === 'plant' ? 'bg-emerald-800 text-white' : 'text-stone-700'" @click="itemForm.type = 'plant'">Plant</button><button type="button" class="min-h-10 rounded-lg text-sm font-bold" :class="itemForm.type === 'budwood' ? 'bg-emerald-800 text-white' : 'text-stone-700'" @click="itemForm.type = 'budwood'">Budwood stick</button></div>
-                            <div v-if="itemForm.type === 'plant'" class="grid grid-cols-2 gap-2"><label class="grid gap-1 text-xs font-bold">From age<input v-model.number="itemForm.age_from" type="number" min="1" required class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">To age<input v-model.number="itemForm.age_to" type="number" min="1" placeholder="Same age" class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"></label></div>
-                            <template v-else><label class="grid gap-1.5 text-sm font-bold">Sticks per bundle (optional)<input v-model.number="itemForm.pieces_per_bundle" type="number" min="1" class="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-base font-normal"></label><fieldset class="grid gap-2"><legend class="text-sm font-bold">Available months (optional)</legend><div class="grid grid-cols-4 gap-1"><label v-for="month in monthOptions" :key="month.value" class="flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white text-xs font-semibold"><input v-model="itemForm.available_months" type="checkbox" :value="month.value">{{ month.label }}</label></div></fieldset></template>
-                            <div class="grid grid-cols-2 gap-2"><label class="grid gap-1 text-xs font-bold">Price per {{ itemForm.type === 'plant' ? 'plant' : 'stick' }} (₹)<input v-model.number="itemForm.price" type="number" min="0.01" step="0.01" required class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Stock<input v-model.number="itemForm.stock" type="number" min="0" required class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"></label></div>
-                            <button type="submit" :disabled="saving || varieties.length === 0" class="min-h-12 rounded-xl bg-emerald-800 px-4 font-bold text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Add stock item' }}</button>
-                        </form>
-
-                        <section class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-                            <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h2 class="text-xl font-bold">Your stock items</h2><p class="mt-1 text-sm text-stone-600">{{ itemTotal }} items</p></div><input v-model="itemSearch" type="search" placeholder="Search variety" class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm sm:w-56" @input="searchItems"></div>
-                            <div class="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"><button v-for="filter in ['all', 'plant', 'budwood']" :key="filter" type="button" class="min-h-10 rounded-lg text-xs font-bold capitalize" :class="itemTypeFilter === filter ? 'bg-white text-emerald-900 shadow-sm' : 'text-stone-600'" @click="setItemTypeFilter(filter as 'all' | 'plant' | 'budwood')">{{ filter === 'all' ? 'All' : filter === 'plant' ? 'Plants' : 'Budwood' }}</button></div>
-                            <div v-if="loading" class="py-8 text-center text-stone-600" role="status">Stock load ho raha hai…</div>
-                            <p v-else-if="items.length === 0" class="rounded-2xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-600">Koi stock item nahi mila.</p>
-                            <div v-else class="grid gap-4">
-                                <ul v-if="items.length > 0" class="grid gap-3 sm:hidden"><li v-for="item in items" :key="item.id" class="grid gap-3 rounded-2xl border border-stone-200 p-4"><div class="flex justify-between gap-3"><div><p class="font-bold">{{ item.variety.name }}</p><p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div><span class="h-fit rounded-full px-2 py-1 text-xs font-bold" :class="item.is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-200 text-stone-700'">{{ item.is_active ? 'Active' : 'Hidden' }}</span></div><div class="grid grid-cols-3 gap-2 text-xs"><div class="rounded-lg bg-stone-50 p-2"><p>Price</p><b>₹{{ formatInr(item.price) }}</b></div><div class="rounded-lg bg-stone-50 p-2"><p>In stock</p><b>{{ item.stock }}</b></div><div class="rounded-lg bg-amber-50 p-2"><p>Available</p><b>{{ item.available_stock }}</b></div></div><div class="grid grid-cols-3 gap-1"><button type="button" class="min-h-10 rounded-lg border text-xs font-bold" @click="editItem(item)">Edit</button><button type="button" class="min-h-10 rounded-lg text-xs font-bold text-emerald-800" @click="toggleItem(item)">{{ item.is_active ? 'Hide' : 'Show' }}</button><button type="button" class="min-h-10 rounded-lg text-xs font-bold text-red-800" @click="deleteItem(item)">Delete</button></div></li></ul>
-                                <div v-if="items.length > 0" class="hidden overflow-x-auto sm:block"><table class="w-full min-w-[780px] text-left text-sm"><thead><tr class="border-b text-xs uppercase text-stone-500"><th class="px-3 py-3">Variety / item</th><th class="px-3 py-3">Rate</th><th class="px-3 py-3">Stock</th><th class="px-3 py-3">Reserved</th><th class="px-3 py-3">Available</th><th class="px-3 py-3">Status</th><th class="px-3 py-3 text-right">Action</th></tr></thead><tbody><tr v-for="item in items" :key="item.id" class="border-b last:border-0"><td class="px-3 py-4"><b>{{ item.variety.name }}</b><p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></td><td class="px-3 py-4">₹{{ formatInr(item.price) }} / {{ item.unit }}</td><td class="px-3 py-4">{{ item.stock }}</td><td class="px-3 py-4">{{ item.reserved_stock }}</td><td class="px-3 py-4 font-bold">{{ item.available_stock }}</td><td class="px-3 py-4">{{ item.is_active ? 'Active' : 'Hidden' }}</td><td class="px-3 py-4 text-right"><button type="button" class="rounded-lg border px-3 py-2 text-xs font-bold" @click="editItem(item)">Edit</button> <button type="button" class="px-2 py-2 text-xs font-bold text-emerald-800" @click="toggleItem(item)">{{ item.is_active ? 'Hide' : 'Show' }}</button> <button type="button" class="px-2 py-2 text-xs font-bold text-red-800" @click="deleteItem(item)">Delete</button></td></tr></tbody></table></div>
-                            </div>
-                            <nav v-if="itemLastPage > 1" class="flex items-center justify-between border-t pt-3"><span class="text-xs text-stone-600">Page {{ itemPage }} of {{ itemLastPage }}</span><div class="flex gap-2"><button type="button" :disabled="itemPage <= 1 || loading" class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-40" @click="itemPage--; loadItems()">Previous</button><button type="button" :disabled="itemPage >= itemLastPage || loading" class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-40" @click="itemPage++; loadItems()">Next</button></div></nav>
-                        </section>
+                <section
+                    v-if="section === 'stock'"
+                    class="grid content-start gap-5"
+                >
+                    <div>
+                        <p class="text-sm font-semibold text-emerald-800">Namaste, {{ props.user.name }}</p>
+                        <h1 class="mt-1 text-3xl font-bold tracking-tight">Stock & rates</h1>
+                        <p class="mt-1 text-sm text-stone-600">Stock sirf aapko dikhta hai. Public page par quantity nahi dikhegi.</p>
                     </div>
+                    <div class="grid items-start gap-5">
+                        <form
+                            class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5"
+                            @submit.prevent="saveItem"
+                        >
+                            <div>
+                                <h2 class="text-lg font-bold">Add stock item</h2>
+                                <p class="text-sm text-stone-600">Har age ya budwood ko alag item rakhein.</p>
+                            </div>
+                            <label class="grid gap-1.5 text-sm font-bold">Variety
+                                <select
+                                    v-model.number="itemForm.variety_id"
+                                    required
+                                    class="min-h-12 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
+                                >
+                                    <option
+                                        :value="0"
+                                        disabled
+                                    >Select variety</option>
+                                    <option
+                                        v-for="variety in varieties"
+                                        :key="variety.id"
+                                        :value="variety.id"
+                                    >{{ variety.fruit_type }} · {{ variety.name }}</option>
+                                </select>
+                            </label>
+                            <a
+                                href="/app/manager/varieties"
+                                class="text-sm font-bold text-emerald-900 underline underline-offset-2"
+                            >Variety nahi mili? Add variety</a>
+                            <div class="grid grid-cols-2 gap-2 rounded-xl bg-white p-1"><button
+                                    type="button"
+                                    class="min-h-10 rounded-lg text-sm font-bold"
+                                    :class="itemForm.type === 'plant' ? 'bg-emerald-800 text-white' : 'text-stone-700'"
+                                    @click="itemForm.type = 'plant'"
+                                >Plant</button><button
+                                    type="button"
+                                    class="min-h-10 rounded-lg text-sm font-bold"
+                                    :class="itemForm.type === 'budwood' ? 'bg-emerald-800 text-white' : 'text-stone-700'"
+                                    @click="itemForm.type = 'budwood'"
+                                >Budwood stick</button></div>
+                            <div
+                                v-if="itemForm.type === 'plant'"
+                                class="grid grid-cols-2 gap-2"
+                            ><label class="grid gap-1 text-xs font-bold">From age<input
+                                        v-model.number="itemForm.age_from"
+                                        type="number"
+                                        min="1"
+                                        required
+                                        class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"
+                                    ></label><label class="grid gap-1 text-xs font-bold">To age<input
+                                        v-model.number="itemForm.age_to"
+                                        type="number"
+                                        min="1"
+                                        placeholder="Same age"
+                                        class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"
+                                    ></label></div>
+                            <template v-else><label class="grid gap-1.5 text-sm font-bold">Sticks per bundle (optional)<input
+                                        v-model.number="itemForm.pieces_per_bundle"
+                                        type="number"
+                                        min="1"
+                                        class="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-base font-normal"
+                                    ></label>
+                                <fieldset class="grid gap-2">
+                                    <legend class="text-sm font-bold">Available months (optional)</legend>
+                                    <div class="grid grid-cols-4 gap-1"><label
+                                            v-for="month in monthOptions"
+                                            :key="month.value"
+                                            class="flex min-h-9 items-center justify-center gap-1 rounded-lg bg-white text-xs font-semibold"
+                                        ><input
+                                                v-model="itemForm.available_months"
+                                                type="checkbox"
+                                                :value="month.value"
+                                            >{{ month.label }}</label></div>
+                                </fieldset>
+                            </template>
+                            <div class="grid gap-2"><label class="grid gap-1 text-xs font-bold">Price per {{ itemForm.type === 'plant' ? 'plant' : 'stick' }} (₹)<input
+                                        v-model.number="itemForm.price"
+                                        type="number"
+                                        min="0.01"
+                                        step="0.01"
+                                        required
+                                        class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"
+                                    ></label><label class="grid gap-1 text-xs font-bold">Stock<input
+                                        v-model.number="itemForm.stock"
+                                        type="number"
+                                        min="0"
+                                        required
+                                        class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"
+                                    ></label></div>
+                            <button
+                                type="submit"
+                                :disabled="saving || varieties.length === 0"
+                                class="min-h-12 rounded-xl bg-emerald-800 px-4 font-bold text-white disabled:opacity-50"
+                            >{{ saving ? 'Saving…' : 'Add stock item' }}</button>
+                        </form>
+                    </div>
+                     <section class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                            <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                                <div>
+                                    <h2 class="text-xl font-bold">Your stock items</h2>
+                                    <p class="mt-1 text-sm text-stone-600">{{ itemTotal }} items</p>
+                                </div><input
+                                    v-model="itemSearch"
+                                    type="search"
+                                    placeholder="Search variety"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm sm:w-56"
+                                    @input="searchItems"
+                                >
+                            </div>
+                            <div class="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1"><button
+                                    v-for="filter in ['all', 'plant', 'budwood']"
+                                    :key="filter"
+                                    type="button"
+                                    class="min-h-10 rounded-lg text-xs font-bold capitalize"
+                                    :class="itemTypeFilter === filter ? 'bg-white text-emerald-900 shadow-sm' : 'text-stone-600'"
+                                    @click="setItemTypeFilter(filter as 'all' | 'plant' | 'budwood')"
+                                >{{ filter === 'all' ? 'All' : filter === 'plant' ? 'Plants' : 'Budwood' }}</button></div>
+                            <div
+                                v-if="loading"
+                                class="py-8 text-center text-stone-600"
+                                role="status"
+                            >Stock load ho raha hai…</div>
+                            <p
+                                v-else-if="items.length === 0"
+                                class="rounded-2xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-600"
+                            >Koi stock item nahi mila.</p>
+                            <div
+                                v-else
+                                class="grid gap-4"
+                            >
+                                <ul
+                                    v-if="items.length > 0"
+                                    class="grid gap-3 sm:hidden"
+                                >
+                                    <li
+                                        v-for="item in items"
+                                        :key="item.id"
+                                        class="grid gap-3 rounded-2xl border border-stone-200 p-4"
+                                    >
+                                        <div class="flex justify-between gap-3">
+                                            <div>
+                                                <p class="font-bold">{{ item.variety.name }}</p>
+                                                <p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p>
+                                            </div><span
+                                                class="h-fit rounded-full px-2 py-1 text-xs font-bold"
+                                                :class="item.is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-200 text-stone-700'"
+                                            >{{ item.is_active ? 'Active' : 'Hidden' }}</span>
+                                        </div>
+                                        <div class="grid grid-cols-3 gap-2 text-xs">
+                                            <div class="rounded-lg bg-stone-50 p-2">
+                                                <p>Price</p><b>₹{{ formatInr(item.price) }}</b>
+                                            </div>
+                                            <div class="rounded-lg bg-stone-50 p-2">
+                                                <p>In stock</p><b>{{ item.stock }}</b>
+                                            </div>
+                                            <div class="rounded-lg bg-amber-50 p-2">
+                                                <p>Available</p><b>{{ item.available_stock }}</b>
+                                            </div>
+                                        </div>
+                                        <div class="grid grid-cols-3 gap-1"><button
+                                                type="button"
+                                                class="min-h-10 rounded-lg border text-xs font-bold"
+                                                @click="editItem(item)"
+                                            >Edit</button><button
+                                                type="button"
+                                                class="min-h-10 rounded-lg text-xs font-bold text-emerald-800"
+                                                @click="toggleItem(item)"
+                                            >{{ item.is_active ? 'Hide' : 'Show' }}</button><button
+                                                type="button"
+                                                class="min-h-10 rounded-lg text-xs font-bold text-red-800"
+                                                @click="deleteItem(item)"
+                                            >Delete</button></div>
+                                    </li>
+                                </ul>
+                                <div
+                                    v-if="items.length > 0"
+                                    class="hidden overflow-x-auto sm:block"
+                                >
+                                    <table class="w-full min-w-[780px] text-left text-sm">
+                                        <thead>
+                                            <tr class="border-b text-xs uppercase text-stone-500">
+                                                <th class="px-3 py-3">Variety / item</th>
+                                                <th class="px-3 py-3">Rate</th>
+                                                <th class="px-3 py-3">Stock</th>
+                                                <th class="px-3 py-3">Reserved</th>
+                                                <th class="px-3 py-3">Available</th>
+                                                <th class="px-3 py-3">Status</th>
+                                                <th class="px-3 py-3 text-right">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr
+                                                v-for="item in items"
+                                                :key="item.id"
+                                                class="border-b last:border-0"
+                                            >
+                                                <td class="px-3 py-4"><b>{{ item.variety.name }}</b>
+                                                    <p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p>
+                                                </td>
+                                                <td class="px-3 py-4">₹{{ formatInr(item.price) }} / {{ item.unit }}</td>
+                                                <td class="px-3 py-4">{{ item.stock }}</td>
+                                                <td class="px-3 py-4">{{ item.reserved_stock }}</td>
+                                                <td class="px-3 py-4 font-bold">{{ item.available_stock }}</td>
+                                                <td class="px-3 py-4">{{ item.is_active ? 'Active' : 'Hidden' }}</td>
+                                                <td class="px-3 py-4 text-right"><button
+                                                        type="button"
+                                                        class="rounded-lg border px-3 py-2 text-xs font-bold"
+                                                        @click="editItem(item)"
+                                                    >Edit</button> <button
+                                                        type="button"
+                                                        class="px-2 py-2 text-xs font-bold text-emerald-800"
+                                                        @click="toggleItem(item)"
+                                                    >{{ item.is_active ? 'Hide' : 'Show' }}</button> <button
+                                                        type="button"
+                                                        class="px-2 py-2 text-xs font-bold text-red-800"
+                                                        @click="deleteItem(item)"
+                                                    >Delete</button></td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <nav
+                                v-if="itemLastPage > 1"
+                                class="flex items-center justify-between border-t pt-3"
+                            ><span class="text-xs text-stone-600">Page {{ itemPage }} of {{ itemLastPage }}</span>
+                                <div class="flex gap-2"><button
+                                        type="button"
+                                        :disabled="itemPage <= 1 || loading"
+                                        class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-40"
+                                        @click="itemPage--; loadItems()"
+                                    >Previous</button><button
+                                        type="button"
+                                        :disabled="itemPage >= itemLastPage || loading"
+                                        class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-40"
+                                        @click="itemPage++; loadItems()"
+                                    >Next</button></div>
+                            </nav>
+                        </section>
                 </section>
 
-                <section v-else-if="section === 'varieties'" class="grid content-start gap-5">
-                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p class="text-sm font-semibold text-emerald-800">Owner managed</p><h1 class="mt-1 text-3xl font-bold">Varieties</h1><p class="mt-1 text-sm text-stone-600">Missing variety yahan add karein, phir Stock page par uska item banayein.</p></div><button type="button" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="showVarietyForm = !showVarietyForm">+ Add variety</button></div>
-                    <form v-if="showVarietyForm" class="grid gap-3 rounded-2xl border border-emerald-900/10 bg-emerald-50 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" @submit.prevent="saveVariety"><label class="grid gap-1 text-xs font-bold">Fruit type<input v-model="varietyForm.fruit_type" list="fruit-types" required maxlength="80" placeholder="apple" class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Variety name<input v-model="varietyForm.name" required maxlength="150" placeholder="Super Chief" class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"></label><datalist id="fruit-types"><option value="apple"/><option value="persimmon"/><option value="plum"/><option value="apricot"/><option value="pear"/><option value="cherry"/></datalist><button type="submit" :disabled="saving" class="min-h-11 rounded-xl bg-emerald-800 px-4 font-bold text-white">{{ saving ? 'Saving…' : 'Save variety' }}</button></form>
-                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5"><div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><p class="text-sm text-stone-600">{{ varietyTotal }} varieties available to owners</p><input v-model="varietySearch" type="search" placeholder="Search variety" class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm sm:w-56" @input="searchVarietyList"></div><div v-if="loading" class="py-8 text-center text-stone-600">Varieties load ho rahi hain…</div><ul v-else class="grid gap-2 sm:hidden"><li v-for="variety in varieties" :key="variety.id" class="flex items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"><span><b>{{ variety.name }}</b><span class="ml-1 text-xs capitalize text-stone-600">· {{ variety.fruit_type }}</span></span><span class="text-xs font-bold text-emerald-800">Active</span></li></ul><div class="hidden overflow-x-auto sm:block"><table class="w-full min-w-[480px] text-left text-sm"><thead><tr class="border-b text-xs uppercase text-stone-500"><th class="px-3 py-3">Fruit type</th><th class="px-3 py-3">Variety name</th><th class="px-3 py-3">Master status</th></tr></thead><tbody><tr v-for="variety in varieties" :key="variety.id" class="border-b last:border-0"><td class="px-3 py-4 capitalize">{{ variety.fruit_type }}</td><td class="px-3 py-4 font-bold">{{ variety.name }}</td><td class="px-3 py-4"><span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900">Active</span></td></tr></tbody></table></div><nav v-if="varietyLastPage > 1" class="flex justify-between border-t pt-3"><span class="text-xs text-stone-600">Page {{ varietyPage }} of {{ varietyLastPage }}</span><div class="flex gap-2"><button type="button" :disabled="varietyPage <= 1" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadVarieties(varietyPage - 1)">Previous</button><button type="button" :disabled="varietyPage >= varietyLastPage" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadVarieties(varietyPage + 1)">Next</button></div></nav></section>
+                <section
+                    v-else-if="section === 'varieties'"
+                    class="grid content-start gap-5"
+                >
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-emerald-800">Owner managed</p>
+                            <h1 class="mt-1 text-3xl font-bold">Varieties</h1>
+                            <p class="mt-1 text-sm text-stone-600">Missing variety yahan add karein, phir Stock page par uska item banayein.</p>
+                        </div><button
+                            type="button"
+                            class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white"
+                            @click="showVarietyForm = !showVarietyForm"
+                        >+ Add variety</button>
+                    </div>
+                    <form
+                        v-if="showVarietyForm"
+                        class="grid gap-3 rounded-2xl border border-emerald-900/10 bg-emerald-50 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                        @submit.prevent="saveVariety"
+                    ><label class="grid gap-1 text-xs font-bold">Fruit type<select
+                                v-model="varietyForm.fruit_type"
+                                required
+                                class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
+                            ><option v-for="fruitType in fruitTypes" :key="fruitType" :value="fruitType" class="capitalize">{{ fruitType }}</option><option value="__new__">+ Add new fruit type</option></select></label><label v-if="varietyForm.fruit_type === '__new__'" class="grid gap-1 text-xs font-bold">New fruit type<input
+                                v-model="newFruitType"
+                                required
+                                maxlength="80"
+                                pattern="[A-Za-z0-9_-]+"
+                                placeholder="e.g. kiwi"
+                                class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
+                            ><span class="text-[11px] font-normal text-stone-500">Letters, numbers, hyphen ya underscore use karein.</span></label><label class="grid gap-1 text-xs font-bold">Variety name<input
+                                v-model="varietyForm.name"
+                                required
+                                maxlength="150"
+                                placeholder="Super Chief"
+                                class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
+                            ></label><button
+                            type="submit"
+                            :disabled="saving"
+                            class="min-h-11 rounded-xl bg-emerald-800 px-4 font-bold text-white"
+                        >{{ saving ? 'Saving…' : 'Save variety' }}</button></form>
+                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                            <p class="text-sm text-stone-600">{{ varietyTotal }} varieties available to owners</p><input
+                                v-model="varietySearch"
+                                type="search"
+                                placeholder="Search variety"
+                                class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm sm:w-56"
+                                @input="searchVarietyList"
+                            >
+                        </div>
+                        <div
+                            v-if="loading"
+                            class="py-8 text-center text-stone-600"
+                        >Varieties load ho rahi hain…</div>
+                        <ul
+                            v-else
+                            class="grid gap-2 sm:hidden"
+                        >
+                            <li
+                                v-for="variety in varieties"
+                                :key="variety.id"
+                                class="flex items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"
+                            ><span><b>{{ variety.name }}</b><span class="ml-1 text-xs capitalize text-stone-600">· {{ variety.fruit_type }}</span></span><span class="text-xs font-bold text-emerald-800">Active</span></li>
+                        </ul>
+                        <div class="hidden overflow-x-auto sm:block">
+                            <table class="w-full min-w-[480px] text-left text-sm">
+                                <thead>
+                                    <tr class="border-b text-xs uppercase text-stone-500">
+                                        <th class="px-3 py-3">Fruit type</th>
+                                        <th class="px-3 py-3">Variety name</th>
+                                        <th class="px-3 py-3">Master status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr
+                                        v-for="variety in varieties"
+                                        :key="variety.id"
+                                        class="border-b last:border-0"
+                                    >
+                                        <td class="px-3 py-4 capitalize">{{ variety.fruit_type }}</td>
+                                        <td class="px-3 py-4 font-bold">{{ variety.name }}</td>
+                                        <td class="px-3 py-4"><span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900">Active</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <nav
+                            v-if="varietyLastPage > 1"
+                            class="flex justify-between border-t pt-3"
+                        ><span class="text-xs text-stone-600">Page {{ varietyPage }} of {{ varietyLastPage }}</span>
+                            <div class="flex gap-2"><button
+                                    type="button"
+                                    :disabled="varietyPage <= 1"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadVarieties(varietyPage - 1)"
+                                >Previous</button><button
+                                    type="button"
+                                    :disabled="varietyPage >= varietyLastPage"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadVarieties(varietyPage + 1)"
+                                >Next</button></div>
+                        </nav>
+                    </section>
                 </section>
 
-                <section v-else-if="section === 'customers'" class="grid content-start gap-5">
-                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h1 class="text-3xl font-bold">Customers</h1><p class="mt-1 text-sm text-stone-600">{{ customerTotal }} customers · Phone se jaldi search karein.</p></div><button type="button" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="customerFormOpen = !customerFormOpen">+ Add customer</button></div>
-                    <form v-if="customerFormOpen" class="grid gap-3 rounded-2xl border border-stone-200 bg-white p-4 sm:grid-cols-2" @submit.prevent="createCustomer(customerForm)"><label class="grid gap-1 text-xs font-bold">Name<input v-model="customerForm.name" required class="min-h-11 rounded-xl border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Phone (required)<input v-model="customerForm.phone" type="tel" required class="min-h-11 rounded-xl border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Village / city<input v-model="customerForm.village_city" class="min-h-11 rounded-xl border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Aadhaar (optional)<input v-model="customerForm.aadhaar" inputmode="numeric" maxlength="12" placeholder="12 digits" class="min-h-11 rounded-xl border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold sm:col-span-2">Address<textarea v-model="customerForm.address" rows="2" class="rounded-xl border px-3 py-2 text-base font-normal"></textarea></label><label class="grid gap-1 text-xs font-bold sm:col-span-2">Notes<textarea v-model="customerForm.notes" rows="2" class="rounded-xl border px-3 py-2 text-base font-normal"></textarea></label><button type="submit" :disabled="saving" class="min-h-12 rounded-xl bg-emerald-800 font-bold text-white">{{ saving ? 'Saving…' : 'Save customer' }}</button></form>
-                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm"><input v-model="customerSearch" type="search" placeholder="Search name or phone" class="min-h-12 rounded-xl border px-4" @input="searchCustomers"><div v-if="loading" class="py-7 text-center text-stone-600">Customers load ho rahe hain…</div><p v-else-if="customers.length === 0" class="py-7 text-center text-sm text-stone-600">Customer nahi mile.</p><ul v-else class="grid gap-2"> <li v-for="customer in customers" :key="customer.id" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"><div><b>{{ customer.name }}</b><p class="text-sm text-stone-600">{{ customer.phone }} · {{ customer.village_city || 'City not added' }} · {{ customer.bookings_count }} booking(s)</p><p v-if="customer.aadhaar_masked" class="text-xs text-stone-500">Aadhaar: {{ customer.aadhaar_masked }}</p></div><button type="button" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="showCustomer(customer)">Booking history</button></li></ul><nav v-if="customerLastPage > 1" class="flex justify-between border-t pt-3"><span class="text-xs text-stone-600">Page {{ customerPage }} of {{ customerLastPage }}</span><div class="flex gap-2"><button type="button" :disabled="customerPage <= 1" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadCustomers(customerPage - 1)">Previous</button><button type="button" :disabled="customerPage >= customerLastPage" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadCustomers(customerPage + 1)">Next</button></div></nav></section>
-                    <section v-if="customerDetail" class="grid gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><div class="flex justify-between"><div><h2 class="font-bold">{{ customerDetail.name }} · Booking history</h2><p class="text-sm text-stone-600">{{ customerDetail.phone }}</p></div><button type="button" aria-label="Close" @click="customerDetail = null">×</button></div><p v-if="!customerDetail.bookings?.length" class="text-sm text-stone-600">Abhi booking history nahi hai.</p><ul v-else class="grid gap-2"><li v-for="booking in customerDetail.bookings" :key="booking.id" class="rounded-xl bg-white p-3 text-sm"><b>Booking #{{ booking.id }}</b> · {{ booking.booking_date }} · {{ booking.status }} · ₹{{ formatInr(booking.total) }} due ₹{{ formatInr(booking.due) }}</li></ul></section>
+                <section
+                    v-else-if="section === 'customers'"
+                    class="grid content-start gap-5"
+                >
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <h1 class="text-3xl font-bold">Customers</h1>
+                            <p class="mt-1 text-sm text-stone-600">{{ customerTotal }} customers · Phone se jaldi search karein.</p>
+                        </div><button
+                            type="button"
+                            class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white"
+                            @click="customerFormOpen = !customerFormOpen"
+                        >+ Add customer</button>
+                    </div>
+                    <form
+                        v-if="customerFormOpen"
+                        class="grid gap-3 rounded-2xl border border-stone-200 bg-white p-4 sm:grid-cols-2"
+                        @submit.prevent="createCustomer(customerForm)"
+                    ><label class="grid gap-1 text-xs font-bold">Name<input
+                                v-model="customerForm.name"
+                                required
+                                class="min-h-11 rounded-xl border px-3 text-base font-normal"
+                            ></label><label class="grid gap-1 text-xs font-bold">Phone (required)<input
+                                v-model="customerForm.phone"
+                                type="tel"
+                                required
+                                class="min-h-11 rounded-xl border px-3 text-base font-normal"
+                            ></label><label class="grid gap-1 text-xs font-bold">Village / city<input
+                                v-model="customerForm.village_city"
+                                class="min-h-11 rounded-xl border px-3 text-base font-normal"
+                            ></label><label class="grid gap-1 text-xs font-bold">Aadhaar (optional)<input
+                                v-model="customerForm.aadhaar"
+                                inputmode="numeric"
+                                maxlength="12"
+                                placeholder="12 digits"
+                                class="min-h-11 rounded-xl border px-3 text-base font-normal"
+                            ></label><label class="grid gap-1 text-xs font-bold sm:col-span-2">Address<textarea
+                                v-model="customerForm.address"
+                                rows="2"
+                                class="rounded-xl border px-3 py-2 text-base font-normal"
+                            ></textarea></label><label class="grid gap-1 text-xs font-bold sm:col-span-2">Notes<textarea
+                                v-model="customerForm.notes"
+                                rows="2"
+                                class="rounded-xl border px-3 py-2 text-base font-normal"
+                            ></textarea></label><button
+                            type="submit"
+                            :disabled="saving"
+                            class="min-h-12 rounded-xl bg-emerald-800 font-bold text-white"
+                        >{{ saving ? 'Saving…' : 'Save customer' }}</button></form>
+                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm"><input
+                            v-model="customerSearch"
+                            type="search"
+                            placeholder="Search name or phone"
+                            class="min-h-12 rounded-xl border px-4"
+                            @input="searchCustomers"
+                        >
+                        <div
+                            v-if="loading"
+                            class="py-7 text-center text-stone-600"
+                        >Customers load ho rahe hain…</div>
+                        <p
+                            v-else-if="customers.length === 0"
+                            class="py-7 text-center text-sm text-stone-600"
+                        >Customer nahi mile.</p>
+                        <ul
+                            v-else
+                            class="grid gap-2"
+                        >
+                            <li
+                                v-for="customer in customers"
+                                :key="customer.id"
+                                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"
+                            >
+                                <div><b>{{ customer.name }}</b>
+                                    <p class="text-sm text-stone-600">{{ customer.phone }} · {{ customer.village_city || 'City not added' }} · {{ customer.bookings_count }} booking(s)</p>
+                                    <p
+                                        v-if="customer.aadhaar_masked"
+                                        class="text-xs text-stone-500"
+                                    >Aadhaar: {{ customer.aadhaar_masked }}</p>
+                                </div><button
+                                    type="button"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="showCustomer(customer)"
+                                >Booking history</button>
+                            </li>
+                        </ul>
+                        <nav
+                            v-if="customerLastPage > 1"
+                            class="flex justify-between border-t pt-3"
+                        ><span class="text-xs text-stone-600">Page {{ customerPage }} of {{ customerLastPage }}</span>
+                            <div class="flex gap-2"><button
+                                    type="button"
+                                    :disabled="customerPage <= 1"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadCustomers(customerPage - 1)"
+                                >Previous</button><button
+                                    type="button"
+                                    :disabled="customerPage >= customerLastPage"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadCustomers(customerPage + 1)"
+                                >Next</button></div>
+                        </nav>
+                    </section>
+                    <section
+                        v-if="customerDetail"
+                        class="grid gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"
+                    >
+                        <div class="flex justify-between">
+                            <div>
+                                <h2 class="font-bold">{{ customerDetail.name }} · Booking history</h2>
+                                <p class="text-sm text-stone-600">{{ customerDetail.phone }}</p>
+                            </div><button
+                                type="button"
+                                aria-label="Close"
+                                @click="customerDetail = null"
+                            >×</button>
+                        </div>
+                        <p
+                            v-if="!customerDetail.bookings?.length"
+                            class="text-sm text-stone-600"
+                        >Abhi booking history nahi hai.</p>
+                        <ul
+                            v-else
+                            class="grid gap-2"
+                        >
+                            <li
+                                v-for="booking in customerDetail.bookings"
+                                :key="booking.id"
+                                class="rounded-xl bg-white p-3 text-sm"
+                            ><b>Booking #{{ booking.id }}</b> · {{ booking.booking_date }} · {{ booking.status }} · ₹{{ formatInr(booking.total) }} due ₹{{ formatInr(booking.due) }}</li>
+                        </ul>
+                    </section>
                 </section>
 
-                <section v-else-if="section === 'bookings'" class="grid content-start gap-5">
-                    <div><h1 class="text-3xl font-bold">Bookings</h1><p class="mt-1 text-sm text-stone-600">Phone par aaye order yahan record karein. Confirm karne par stock reserve hota hai.</p></div>
-                    <form class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5" @submit.prevent="saveBooking">
+                <section
+                    v-else-if="section === 'bookings'"
+                    class="grid content-start gap-5"
+                >
+                    <div>
+                        <h1 class="text-3xl font-bold">Bookings</h1>
+                        <p class="mt-1 text-sm text-stone-600">Phone par aaye order yahan record karein. Confirm karne par stock reserve hota hai.</p>
+                    </div>
+                    <form
+                        class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5"
+                        @submit.prevent="saveBooking"
+                    >
                         <h2 class="text-lg font-bold">New booking</h2>
-                        <label class="grid gap-1 text-xs font-bold">Find customer by phone or name<input v-model="bookingCustomerSearch" type="search" placeholder="Phone number search" class="min-h-12 rounded-xl border bg-white px-4 text-base font-normal" @input="searchBookingCustomers"></label>
-                        <ul v-if="customerMatches.length" class="grid gap-1 rounded-xl bg-white p-2"><li v-for="customer in customerMatches" :key="customer.id"><button type="button" class="min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-stone-50" @click="selectCustomer(customer)"><b>{{ customer.name }}</b> · {{ customer.phone }}</button></li></ul>
-                        <div v-if="selectedCustomer" class="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-sm"><span><b>{{ selectedCustomer.name }}</b> · {{ selectedCustomer.phone }}</span><button type="button" class="font-bold text-red-800" @click="selectedCustomer = null; bookingCustomerSearch = ''">Change</button></div>
-                        <button v-else type="button" class="min-h-10 justify-self-start text-sm font-bold text-emerald-900 underline" @click="newBookingCustomer = !newBookingCustomer">{{ newBookingCustomer ? 'Close new customer form' : '+ New customer' }}</button>
-                        <div v-if="newBookingCustomer && !selectedCustomer" class="grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-2"><label class="grid gap-1 text-xs font-bold">Name<input v-model="bookingCustomerForm.name" required class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Phone<input v-model="bookingCustomerForm.phone" required type="tel" class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Village / city<input v-model="bookingCustomerForm.village_city" class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Aadhaar optional<input v-model="bookingCustomerForm.aadhaar" inputmode="numeric" maxlength="12" class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><button type="button" :disabled="saving" class="min-h-10 rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white sm:col-span-2" @click="saveNewBookingCustomer">{{ saving ? 'Saving…' : 'Save and select customer' }}</button></div>
-                        <div class="grid gap-2 sm:grid-cols-2"><label class="grid gap-1 text-xs font-bold">Booking date<input v-model="bookingForm.booking_date" type="date" required class="min-h-11 rounded-xl border bg-white px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Expected delivery (optional)<input v-model="bookingForm.expected_delivery_date" type="date" class="min-h-11 rounded-xl border bg-white px-3 text-base font-normal"></label></div>
-                        <div class="grid gap-2"><div v-for="(line, index) in bookingLines" :key="index" class="grid grid-cols-[minmax(0,1fr)_5rem_2.5rem] gap-2"><select v-model.number="line.nursery_item_id" required class="min-h-11 min-w-0 rounded-lg border bg-white px-2 text-sm"><option :value="0" disabled>Select item</option><option v-for="item in bookingItems" :key="item.id" :value="item.id">{{ item.variety.name }} · {{ item.type === 'plant' ? item.age_label : 'Budwood' }} · {{ item.available_stock }} available · ₹{{ formatInr(item.price) }}</option></select><input v-model.number="line.quantity" type="number" min="1" required aria-label="Quantity" class="min-h-11 w-full rounded-lg border px-2 text-base"><button type="button" class="rounded-lg text-red-800" aria-label="Remove item" @click="removeBookingLine(index)">×</button></div><button type="button" class="min-h-10 justify-self-start text-sm font-bold text-emerald-900" @click="addBookingLine">+ Add another item</button></div>
-                        <label class="grid gap-1 text-xs font-bold">Requirement notes<textarea v-model="bookingForm.requirement_notes" rows="2" class="rounded-xl border bg-white px-3 py-2 text-base font-normal"></textarea></label>
-                        <div class="flex flex-wrap items-center justify-between gap-3"><p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><button type="submit" :disabled="saving || !selectedCustomer || bookingItems.length === 0" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Save booking' }}</button></div>
+                        <label class="grid gap-1 text-xs font-bold">Find customer by phone or name<input
+                                v-model="bookingCustomerSearch"
+                                type="search"
+                                placeholder="Phone number search"
+                                class="min-h-12 rounded-xl border bg-white px-4 text-base font-normal"
+                                @input="searchBookingCustomers"
+                            ></label>
+                        <ul
+                            v-if="customerMatches.length"
+                            class="grid gap-1 rounded-xl bg-white p-2"
+                        >
+                            <li
+                                v-for="customer in customerMatches"
+                                :key="customer.id"
+                            ><button
+                                    type="button"
+                                    class="min-h-11 w-full rounded-lg px-3 text-left text-sm hover:bg-stone-50"
+                                    @click="selectCustomer(customer)"
+                                ><b>{{ customer.name }}</b> · {{ customer.phone }}</button></li>
+                        </ul>
+                        <div
+                            v-if="selectedCustomer"
+                            class="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-sm"
+                        ><span><b>{{ selectedCustomer.name }}</b> · {{ selectedCustomer.phone }}</span><button
+                                type="button"
+                                class="font-bold text-red-800"
+                                @click="selectedCustomer = null; bookingCustomerSearch = ''"
+                            >Change</button></div>
+                        <button
+                            v-else
+                            type="button"
+                            class="min-h-10 justify-self-start text-sm font-bold text-emerald-900 underline"
+                            @click="newBookingCustomer = !newBookingCustomer"
+                        >{{ newBookingCustomer ? 'Close new customer form' : '+ New customer' }}</button>
+                        <div
+                            v-if="newBookingCustomer && !selectedCustomer"
+                            class="grid gap-2 rounded-xl bg-white p-3 sm:grid-cols-2"
+                        ><label class="grid gap-1 text-xs font-bold">Name<input
+                                    v-model="bookingCustomerForm.name"
+                                    required
+                                    class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                ></label><label class="grid gap-1 text-xs font-bold">Phone<input
+                                    v-model="bookingCustomerForm.phone"
+                                    required
+                                    type="tel"
+                                    class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                ></label><label class="grid gap-1 text-xs font-bold">Village / city<input
+                                    v-model="bookingCustomerForm.village_city"
+                                    class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                ></label><label class="grid gap-1 text-xs font-bold">Aadhaar optional<input
+                                    v-model="bookingCustomerForm.aadhaar"
+                                    inputmode="numeric"
+                                    maxlength="12"
+                                    class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                ></label><button
+                                type="button"
+                                :disabled="saving"
+                                class="min-h-10 rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white sm:col-span-2"
+                                @click="saveNewBookingCustomer"
+                            >{{ saving ? 'Saving…' : 'Save and select customer' }}</button></div>
+                        <div class="grid gap-2 sm:grid-cols-2"><label class="grid gap-1 text-xs font-bold">Booking date<input
+                                    v-model="bookingForm.booking_date"
+                                    type="date"
+                                    required
+                                    class="min-h-11 rounded-xl border bg-white px-3 text-base font-normal"
+                                ></label><label class="grid gap-1 text-xs font-bold">Expected delivery (optional)<input
+                                    v-model="bookingForm.expected_delivery_date"
+                                    type="date"
+                                    class="min-h-11 rounded-xl border bg-white px-3 text-base font-normal"
+                                ></label></div>
+                        <div class="grid gap-2">
+                            <div
+                                v-for="(line, index) in bookingLines"
+                                :key="index"
+                                class="grid grid-cols-[minmax(0,1fr)_5rem_2.5rem] gap-2"
+                            ><select
+                                    v-model.number="line.nursery_item_id"
+                                    required
+                                    class="min-h-11 min-w-0 rounded-lg border bg-white px-2 text-sm"
+                                >
+                                    <option
+                                        :value="0"
+                                        disabled
+                                    >Select item</option>
+                                    <option
+                                        v-for="item in bookingItems"
+                                        :key="item.id"
+                                        :value="item.id"
+                                    >{{ item.variety.name }} · {{ item.type === 'plant' ? item.age_label : 'Budwood' }} · {{ item.available_stock }} available · ₹{{ formatInr(item.price) }}</option>
+                                </select><input
+                                    v-model.number="line.quantity"
+                                    type="number"
+                                    min="1"
+                                    required
+                                    aria-label="Quantity"
+                                    class="min-h-11 w-full rounded-lg border px-2 text-base"
+                                ><button
+                                    type="button"
+                                    class="rounded-lg text-red-800"
+                                    aria-label="Remove item"
+                                    @click="removeBookingLine(index)"
+                                >×</button></div><button
+                                type="button"
+                                class="min-h-10 justify-self-start text-sm font-bold text-emerald-900"
+                                @click="addBookingLine"
+                            >+ Add another item</button>
+                        </div>
+                        <label class="grid gap-1 text-xs font-bold">Requirement notes<textarea
+                                v-model="bookingForm.requirement_notes"
+                                rows="2"
+                                class="rounded-xl border bg-white px-3 py-2 text-base font-normal"
+                            ></textarea></label>
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><button
+                                type="submit"
+                                :disabled="saving || !selectedCustomer || bookingItems.length === 0"
+                                class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50"
+                            >{{ saving ? 'Saving…' : 'Save booking' }}</button>
+                        </div>
                     </form>
-                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm"><div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]"><input v-model="bookingSearch" type="search" placeholder="Search customer / phone" class="min-h-11 rounded-xl border px-3" @input="searchBookingList"><select v-model="bookingStatusFilter" class="min-h-11 rounded-xl border bg-white px-3" @change="loadBookings(1)"><option value="all">All bookings</option><option value="new">New</option><option value="confirmed">Confirmed</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></select></div><div v-if="loading" class="py-8 text-center text-stone-600">Bookings load ho rahi hain…</div><p v-else-if="bookings.length === 0" class="py-8 text-center text-sm text-stone-600">Abhi booking nahi hai.</p><ul v-else class="grid gap-3"><li v-for="booking in bookings" :key="booking.id" class="grid gap-3 rounded-2xl border border-stone-200 p-4"><div class="flex flex-wrap items-start justify-between gap-2"><div><p class="font-bold">#{{ booking.id }} · {{ booking.customer.name }}</p><p class="text-xs text-stone-600">{{ booking.customer.phone }} · {{ booking.booking_date }}</p></div><span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status }}</span></div><ul class="grid gap-1 text-sm text-stone-700"><li v-for="line in booking.lines" :key="line.id">{{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }}</li></ul><div class="grid grid-cols-3 gap-2 text-xs"><div class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b></div><div class="rounded-lg bg-emerald-50 p-2">Paid<b class="mt-1 block">₹{{ formatInr(booking.paid) }}</b></div><div class="rounded-lg bg-amber-50 p-2">Due<b class="mt-1 block">₹{{ formatInr(booking.due) }}</b></div></div><div v-if="booking.requirement_notes" class="text-sm text-stone-600">Note: {{ booking.requirement_notes }}</div><div class="flex flex-wrap gap-2"><button v-if="booking.status === 'new'" type="button" :disabled="saving" class="min-h-10 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white" @click="updateBookingStatus(booking, 'confirmed')">Confirm & reserve</button><button v-if="booking.status === 'confirmed'" type="button" :disabled="saving" class="min-h-10 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white" @click="updateBookingStatus(booking, 'delivered')">Mark delivered</button><button v-if="booking.status === 'new' || booking.status === 'confirmed'" type="button" :disabled="saving" class="min-h-10 rounded-lg border border-red-200 px-3 text-xs font-bold text-red-800" @click="updateBookingStatus(booking, 'cancelled')">Cancel booking</button><button v-if="booking.status !== 'cancelled' && Number(booking.due) > 0" type="button" class="min-h-10 rounded-lg border border-stone-300 px-3 text-xs font-bold" @click="openPayment(booking)">Record payment</button></div>
-                        <form v-if="paymentBookingId === booking.id" class="grid gap-2 rounded-xl bg-stone-50 p-3 sm:grid-cols-2" @submit.prevent="savePayment"><label class="grid gap-1 text-xs font-bold">Amount (₹)<input v-model.number="paymentForm.amount" type="number" min="0.01" :max="booking.due" step="0.01" required class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Received date<input v-model="paymentForm.paid_at" type="date" required class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Method<select v-model="paymentForm.method" class="min-h-10 rounded-lg border bg-white px-3"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank_transfer">Bank transfer</option><option value="other">Other</option></select></label><label class="grid gap-1 text-xs font-bold">Reference (optional)<input v-model="paymentForm.reference" class="min-h-10 rounded-lg border px-3 text-base font-normal"></label><div class="flex gap-2 sm:col-span-2"><button type="submit" :disabled="saving" class="min-h-10 flex-1 rounded-lg bg-emerald-800 font-bold text-white">{{ saving ? 'Saving…' : 'Save payment' }}</button><button type="button" class="min-h-10 rounded-lg border px-3 font-bold" @click="paymentBookingId = null">Close</button></div></form>
-                    </li></ul><nav v-if="bookingLastPage > 1" class="flex justify-between border-t pt-3"><span class="text-xs text-stone-600">{{ bookingTotal }} bookings · Page {{ bookingPage }} of {{ bookingLastPage }}</span><div class="flex gap-2"><button type="button" :disabled="bookingPage <= 1" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadBookings(bookingPage - 1)">Previous</button><button type="button" :disabled="bookingPage >= bookingLastPage" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadBookings(bookingPage + 1)">Next</button></div></nav></section>
+                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm">
+                        <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]"><input
+                                v-model="bookingSearch"
+                                type="search"
+                                placeholder="Search customer / phone"
+                                class="min-h-11 rounded-xl border px-3"
+                                @input="searchBookingList"
+                            ><select
+                                v-model="bookingStatusFilter"
+                                class="min-h-11 rounded-xl border bg-white px-3"
+                                @change="loadBookings(1)"
+                            >
+                                <option value="all">All bookings</option>
+                                <option value="new">New</option>
+                                <option value="confirmed">Confirmed</option>
+                                <option value="delivered">Delivered</option>
+                                <option value="cancelled">Cancelled</option>
+                            </select></div>
+                        <div
+                            v-if="loading"
+                            class="py-8 text-center text-stone-600"
+                        >Bookings load ho rahi hain…</div>
+                        <p
+                            v-else-if="bookings.length === 0"
+                            class="py-8 text-center text-sm text-stone-600"
+                        >Abhi booking nahi hai.</p>
+                        <ul
+                            v-else
+                            class="grid gap-3"
+                        >
+                            <li
+                                v-for="booking in bookings"
+                                :key="booking.id"
+                                class="grid gap-3 rounded-2xl border border-stone-200 p-4"
+                            >
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div>
+                                        <p class="font-bold">#{{ booking.id }} · {{ booking.customer.name }}</p>
+                                        <p class="text-xs text-stone-600">{{ booking.customer.phone }} · {{ booking.booking_date }}</p>
+                                    </div><span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status }}</span>
+                                </div>
+                                <ul class="grid gap-1 text-sm text-stone-700">
+                                    <li
+                                        v-for="line in booking.lines"
+                                        :key="line.id"
+                                    >{{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }}</li>
+                                </ul>
+                                <div class="grid grid-cols-3 gap-2 text-xs">
+                                    <div class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b></div>
+                                    <div class="rounded-lg bg-emerald-50 p-2">Paid<b class="mt-1 block">₹{{ formatInr(booking.paid) }}</b></div>
+                                    <div class="rounded-lg bg-amber-50 p-2">Due<b class="mt-1 block">₹{{ formatInr(booking.due) }}</b></div>
+                                </div>
+                                <div
+                                    v-if="booking.requirement_notes"
+                                    class="text-sm text-stone-600"
+                                >Note: {{ booking.requirement_notes }}</div>
+                                <div class="flex flex-wrap gap-2"><button
+                                        v-if="booking.status === 'new'"
+                                        type="button"
+                                        :disabled="saving"
+                                        class="min-h-10 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white"
+                                        @click="updateBookingStatus(booking, 'confirmed')"
+                                    >Confirm & reserve</button><button
+                                        v-if="booking.status === 'confirmed'"
+                                        type="button"
+                                        :disabled="saving"
+                                        class="min-h-10 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white"
+                                        @click="updateBookingStatus(booking, 'delivered')"
+                                    >Mark delivered</button><button
+                                        v-if="booking.status === 'new' || booking.status === 'confirmed'"
+                                        type="button"
+                                        :disabled="saving"
+                                        class="min-h-10 rounded-lg border border-red-200 px-3 text-xs font-bold text-red-800"
+                                        @click="updateBookingStatus(booking, 'cancelled')"
+                                    >Cancel booking</button><button
+                                        v-if="booking.status !== 'cancelled' && Number(booking.due) > 0"
+                                        type="button"
+                                        class="min-h-10 rounded-lg border border-stone-300 px-3 text-xs font-bold"
+                                        @click="openPayment(booking)"
+                                    >Record payment</button></div>
+                                <form
+                                    v-if="paymentBookingId === booking.id"
+                                    class="grid gap-2 rounded-xl bg-stone-50 p-3 sm:grid-cols-2"
+                                    @submit.prevent="savePayment"
+                                ><label class="grid gap-1 text-xs font-bold">Amount (₹)<input
+                                            v-model.number="paymentForm.amount"
+                                            type="number"
+                                            min="0.01"
+                                            :max="booking.due"
+                                            step="0.01"
+                                            required
+                                            class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                        ></label><label class="grid gap-1 text-xs font-bold">Received date<input
+                                            v-model="paymentForm.paid_at"
+                                            type="date"
+                                            required
+                                            class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                        ></label><label class="grid gap-1 text-xs font-bold">Method<select
+                                            v-model="paymentForm.method"
+                                            class="min-h-10 rounded-lg border bg-white px-3"
+                                        >
+                                            <option value="cash">Cash</option>
+                                            <option value="upi">UPI</option>
+                                            <option value="bank_transfer">Bank transfer</option>
+                                            <option value="other">Other</option>
+                                        </select></label><label class="grid gap-1 text-xs font-bold">Reference (optional)<input
+                                            v-model="paymentForm.reference"
+                                            class="min-h-10 rounded-lg border px-3 text-base font-normal"
+                                        ></label>
+                                    <div class="flex gap-2 sm:col-span-2"><button
+                                            type="submit"
+                                            :disabled="saving"
+                                            class="min-h-10 flex-1 rounded-lg bg-emerald-800 font-bold text-white"
+                                        >{{ saving ? 'Saving…' : 'Save payment' }}</button><button
+                                            type="button"
+                                            class="min-h-10 rounded-lg border px-3 font-bold"
+                                            @click="paymentBookingId = null"
+                                        >Close</button></div>
+                                </form>
+                            </li>
+                        </ul>
+                        <nav
+                            v-if="bookingLastPage > 1"
+                            class="flex justify-between border-t pt-3"
+                        ><span class="text-xs text-stone-600">{{ bookingTotal }} bookings · Page {{ bookingPage }} of {{ bookingLastPage }}</span>
+                            <div class="flex gap-2"><button
+                                    type="button"
+                                    :disabled="bookingPage <= 1"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadBookings(bookingPage - 1)"
+                                >Previous</button><button
+                                    type="button"
+                                    :disabled="bookingPage >= bookingLastPage"
+                                    class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                    @click="loadBookings(bookingPage + 1)"
+                                >Next</button></div>
+                        </nav>
+                    </section>
                 </section>
 
-                <section v-else-if="section === 'reports'" class="grid content-start gap-5">
-                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h1 class="text-3xl font-bold">Sales reports</h1><p class="mt-1 text-sm text-stone-600">Delivered bookings, received payments aur customer-wise sales.</p></div><a :href="reportExportUrl" class="inline-flex min-h-12 items-center justify-center rounded-xl border border-emerald-800 px-4 font-bold text-emerald-900">Export CSV</a></div>
-                    <form class="grid gap-3 rounded-2xl border border-stone-200 bg-white p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end" @submit.prevent="loadReport(1)"><label class="grid gap-1 text-xs font-bold">From<input v-model="reportFrom" type="date" required class="min-h-11 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">To<input v-model="reportTo" type="date" required class="min-h-11 rounded-lg border px-3 text-base font-normal"></label><button type="submit" :disabled="loading" class="min-h-11 rounded-lg bg-emerald-800 px-4 font-bold text-white">{{ loading ? 'Loading…' : 'Show report' }}</button></form>
-                    <div v-if="loading" class="py-10 text-center text-stone-600">Report load ho rahi hai…</div>
-                    <template v-else-if="report"><div class="grid grid-cols-2 gap-3 xl:grid-cols-4"><article class="rounded-2xl border bg-white p-4"><p class="text-xs text-stone-600">Bookings</p><p class="mt-1 text-2xl font-bold">{{ report.data.summary.bookings_count }}</p></article><article class="rounded-2xl border bg-white p-4"><p class="text-xs text-stone-600">Delivered sales</p><p class="mt-1 text-xl font-bold">₹{{ formatInr(report.data.summary.sales_revenue) }}</p></article><article class="rounded-2xl border bg-white p-4"><p class="text-xs text-stone-600">Payments received</p><p class="mt-1 text-xl font-bold">₹{{ formatInr(report.data.summary.payments_received) }}</p></article><article class="rounded-2xl border bg-amber-50 p-4"><p class="text-xs text-amber-900">Pending dues</p><p class="mt-1 text-xl font-bold text-amber-950">₹{{ formatInr(report.data.summary.pending_dues) }}</p></article></div>
-                        <div class="grid gap-4 xl:grid-cols-2"><section class="grid gap-3 rounded-2xl border bg-white p-4"><h2 class="font-bold">Top-selling items</h2><p v-if="report.data.top_products.length === 0" class="text-sm text-stone-600">Selected dates mein deliveries nahi hain.</p><ul v-else class="grid gap-2"><li v-for="product in report.data.top_products" :key="product.item_description" class="flex justify-between gap-3 border-b pb-2 text-sm last:border-0"><span>{{ product.item_description }}</span><b>{{ product.quantity_sold }} sold · ₹{{ formatInr(product.sales_total) }}</b></li></ul></section><section class="grid gap-3 rounded-2xl border bg-white p-4"><h2 class="font-bold">Bookings per month</h2><p v-if="report.data.monthly_bookings.length === 0" class="text-sm text-stone-600">Is date range mein bookings nahi hain.</p><ul v-else class="grid grid-cols-2 gap-2 sm:grid-cols-3"><li v-for="month in report.data.monthly_bookings" :key="month.month" class="rounded-xl bg-stone-50 p-3 text-sm"><p>{{ month.month }}</p><b>{{ month.bookings_count }} bookings</b></li></ul></section></div>
-                        <section class="grid gap-3 rounded-2xl border bg-white p-4"><div><h2 class="font-bold">Customer-wise delivered sales</h2><p class="text-xs text-stone-600">Kaunse customer ne kaunsa item aur kitni quantity li.</p></div><p v-if="report.data.sales.length === 0" class="py-5 text-center text-sm text-stone-600">Sales data nahi hai.</p><ul v-else class="grid gap-3"><li v-for="booking in report.data.sales" :key="booking.id" class="grid gap-2 rounded-xl border border-stone-100 p-3"><div class="flex flex-wrap justify-between gap-1"><span><b>{{ booking.customer.name }}</b> · {{ booking.customer.phone }}</span><span class="text-xs text-stone-500">{{ booking.delivered_at?.slice(0, 10) }}</span></div><ul class="grid gap-1 text-sm text-stone-600"><li v-for="line in booking.lines" :key="line.id">{{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }} = ₹{{ formatInr(line.line_total) }}</li></ul><p class="text-sm font-bold">Total ₹{{ formatInr(booking.total) }} · Paid ₹{{ formatInr(booking.paid) }} · Due ₹{{ formatInr(booking.due) }}</p></li></ul><nav v-if="report.meta.last_page > 1" class="flex justify-between border-t pt-3"><span class="text-xs">Page {{ report.meta.current_page }} of {{ report.meta.last_page }}</span><div class="flex gap-2"><button type="button" :disabled="reportPage <= 1" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadReport(reportPage - 1)">Previous</button><button type="button" :disabled="reportPage >= report.meta.last_page" class="min-h-10 rounded-lg border px-3 text-xs font-bold" @click="loadReport(reportPage + 1)">Next</button></div></nav></section>
-                        <section class="grid gap-3 rounded-2xl border bg-white p-4"><h2 class="font-bold">Low stock (5 or less available)</h2><p v-if="report.data.low_stock.length === 0" class="text-sm text-stone-600">Abhi low stock item nahi hai.</p><ul v-else class="grid gap-2 sm:grid-cols-2"><li v-for="item in report.data.low_stock" :key="item.id" class="flex justify-between gap-2 rounded-xl bg-stone-50 p-3 text-sm"><span>{{ item.variety.name }} · {{ item.type === 'plant' ? item.age_label : 'Budwood' }}</span><b>{{ item.available_stock }} available</b></li></ul></section>
+                <section
+                    v-else-if="section === 'reports'"
+                    class="grid content-start gap-5"
+                >
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <h1 class="text-3xl font-bold">Sales reports</h1>
+                            <p class="mt-1 text-sm text-stone-600">Delivered bookings, received payments aur customer-wise sales.</p>
+                        </div><a
+                            :href="reportExportUrl"
+                            class="inline-flex min-h-12 items-center justify-center rounded-xl border border-emerald-800 px-4 font-bold text-emerald-900"
+                        >Export CSV</a>
+                    </div>
+                    <form
+                        class="grid gap-3 rounded-2xl border border-stone-200 bg-white p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
+                        @submit.prevent="loadReport(1)"
+                    ><label class="grid gap-1 text-xs font-bold">From<input
+                                v-model="reportFrom"
+                                type="date"
+                                required
+                                class="min-h-11 rounded-lg border px-3 text-base font-normal"
+                            ></label><label class="grid gap-1 text-xs font-bold">To<input
+                                v-model="reportTo"
+                                type="date"
+                                required
+                                class="min-h-11 rounded-lg border px-3 text-base font-normal"
+                            ></label><button
+                            type="submit"
+                            :disabled="loading"
+                            class="min-h-11 rounded-lg bg-emerald-800 px-4 font-bold text-white"
+                        >{{ loading ? 'Loading…' : 'Show report' }}</button></form>
+                    <div
+                        v-if="loading"
+                        class="py-10 text-center text-stone-600"
+                    >Report load ho rahi hai…</div>
+                    <template v-else-if="report">
+                        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                            <article class="rounded-2xl border bg-white p-4">
+                                <p class="text-xs text-stone-600">Bookings</p>
+                                <p class="mt-1 text-2xl font-bold">{{ report.data.summary.bookings_count }}</p>
+                            </article>
+                            <article class="rounded-2xl border bg-white p-4">
+                                <p class="text-xs text-stone-600">Delivered sales</p>
+                                <p class="mt-1 text-xl font-bold">₹{{ formatInr(report.data.summary.sales_revenue) }}</p>
+                            </article>
+                            <article class="rounded-2xl border bg-white p-4">
+                                <p class="text-xs text-stone-600">Payments received</p>
+                                <p class="mt-1 text-xl font-bold">₹{{ formatInr(report.data.summary.payments_received) }}</p>
+                            </article>
+                            <article class="rounded-2xl border bg-amber-50 p-4">
+                                <p class="text-xs text-amber-900">Pending dues</p>
+                                <p class="mt-1 text-xl font-bold text-amber-950">₹{{ formatInr(report.data.summary.pending_dues) }}</p>
+                            </article>
+                        </div>
+                        <div class="grid gap-4 xl:grid-cols-2">
+                            <section class="grid gap-3 rounded-2xl border bg-white p-4">
+                                <h2 class="font-bold">Top-selling items</h2>
+                                <p
+                                    v-if="report.data.top_products.length === 0"
+                                    class="text-sm text-stone-600"
+                                >Selected dates mein deliveries nahi hain.</p>
+                                <ul
+                                    v-else
+                                    class="grid gap-2"
+                                >
+                                    <li
+                                        v-for="product in report.data.top_products"
+                                        :key="product.item_description"
+                                        class="flex justify-between gap-3 border-b pb-2 text-sm last:border-0"
+                                    ><span>{{ product.item_description }}</span><b>{{ product.quantity_sold }} sold · ₹{{ formatInr(product.sales_total) }}</b></li>
+                                </ul>
+                            </section>
+                            <section class="grid gap-3 rounded-2xl border bg-white p-4">
+                                <h2 class="font-bold">Bookings per month</h2>
+                                <p
+                                    v-if="report.data.monthly_bookings.length === 0"
+                                    class="text-sm text-stone-600"
+                                >Is date range mein bookings nahi hain.</p>
+                                <ul
+                                    v-else
+                                    class="grid grid-cols-2 gap-2 sm:grid-cols-3"
+                                >
+                                    <li
+                                        v-for="month in report.data.monthly_bookings"
+                                        :key="month.month"
+                                        class="rounded-xl bg-stone-50 p-3 text-sm"
+                                    >
+                                        <p>{{ month.month }}</p><b>{{ month.bookings_count }} bookings</b>
+                                    </li>
+                                </ul>
+                            </section>
+                        </div>
+                        <section class="grid gap-3 rounded-2xl border bg-white p-4">
+                            <div>
+                                <h2 class="font-bold">Customer-wise delivered sales</h2>
+                                <p class="text-xs text-stone-600">Kaunse customer ne kaunsa item aur kitni quantity li.</p>
+                            </div>
+                            <p
+                                v-if="report.data.sales.length === 0"
+                                class="py-5 text-center text-sm text-stone-600"
+                            >Sales data nahi hai.</p>
+                            <ul
+                                v-else
+                                class="grid gap-3"
+                            >
+                                <li
+                                    v-for="booking in report.data.sales"
+                                    :key="booking.id"
+                                    class="grid gap-2 rounded-xl border border-stone-100 p-3"
+                                >
+                                    <div class="flex flex-wrap justify-between gap-1"><span><b>{{ booking.customer.name }}</b> · {{ booking.customer.phone }}</span><span class="text-xs text-stone-500">{{ booking.delivered_at?.slice(0, 10) }}</span></div>
+                                    <ul class="grid gap-1 text-sm text-stone-600">
+                                        <li
+                                            v-for="line in booking.lines"
+                                            :key="line.id"
+                                        >{{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }} = ₹{{ formatInr(line.line_total) }}</li>
+                                    </ul>
+                                    <p class="text-sm font-bold">Total ₹{{ formatInr(booking.total) }} · Paid ₹{{ formatInr(booking.paid) }} · Due ₹{{ formatInr(booking.due) }}</p>
+                                </li>
+                            </ul>
+                            <nav
+                                v-if="report.meta.last_page > 1"
+                                class="flex justify-between border-t pt-3"
+                            ><span class="text-xs">Page {{ report.meta.current_page }} of {{ report.meta.last_page }}</span>
+                                <div class="flex gap-2"><button
+                                        type="button"
+                                        :disabled="reportPage <= 1"
+                                        class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                        @click="loadReport(reportPage - 1)"
+                                    >Previous</button><button
+                                        type="button"
+                                        :disabled="reportPage >= report.meta.last_page"
+                                        class="min-h-10 rounded-lg border px-3 text-xs font-bold"
+                                        @click="loadReport(reportPage + 1)"
+                                    >Next</button></div>
+                            </nav>
+                        </section>
+                        <section class="grid gap-3 rounded-2xl border bg-white p-4">
+                            <h2 class="font-bold">Low stock (5 or less available)</h2>
+                            <p
+                                v-if="report.data.low_stock.length === 0"
+                                class="text-sm text-stone-600"
+                            >Abhi low stock item nahi hai.</p>
+                            <ul
+                                v-else
+                                class="grid gap-2 sm:grid-cols-2"
+                            >
+                                <li
+                                    v-for="item in report.data.low_stock"
+                                    :key="item.id"
+                                    class="flex justify-between gap-2 rounded-xl bg-stone-50 p-3 text-sm"
+                                ><span>{{ item.variety.name }} · {{ item.type === 'plant' ? item.age_label : 'Budwood' }}</span><b>{{ item.available_stock }} available</b></li>
+                            </ul>
+                        </section>
                     </template>
                 </section>
             </main>
         </div>
 
-        <div v-if="editingItemId !== null" class="fixed inset-0 z-40 grid place-items-end bg-stone-950/40 p-0 sm:place-items-center sm:p-4" @click.self="editingItemId = null"><form class="grid w-full max-w-md gap-3 rounded-t-3xl bg-white p-5 sm:rounded-3xl" @submit.prevent="updateItem(items.find((item) => item.id === editingItemId)!)"><h2 class="text-xl font-bold">Edit price & stock</h2><label class="grid gap-1 text-xs font-bold">Price<input v-model.number="itemEditForm.price" type="number" min="0.01" step="0.01" required class="min-h-11 rounded-lg border px-3 text-base font-normal"></label><label class="grid gap-1 text-xs font-bold">Physical stock<input v-model.number="itemEditForm.stock" type="number" min="0" required class="min-h-11 rounded-lg border px-3 text-base font-normal"></label><p class="text-xs text-stone-600">Reserved stock is {{ items.find((item) => item.id === editingItemId)?.reserved_stock ?? 0 }}; physical stock cannot be lower.</p><label class="flex min-h-11 items-center gap-2 text-sm font-bold"><input v-model="itemEditForm.is_active" type="checkbox" class="size-5"> Show on public page when available</label><div class="grid grid-cols-2 gap-2"><button type="submit" :disabled="saving" class="min-h-12 rounded-xl bg-emerald-800 font-bold text-white">{{ saving ? 'Saving…' : 'Save changes' }}</button><button type="button" class="min-h-12 rounded-xl border font-bold" @click="editingItemId = null">Cancel</button></div></form></div>
+        <div
+            v-if="editingItemId !== null"
+            class="fixed inset-0 z-40 grid place-items-end bg-stone-950/40 p-0 sm:place-items-center sm:p-4"
+            @click.self="editingItemId = null"
+        >
+            <form
+                class="grid w-full max-w-md gap-3 rounded-t-3xl bg-white p-5 sm:rounded-3xl"
+                @submit.prevent="updateItem(items.find((item) => item.id === editingItemId)!)"
+            >
+                <h2 class="text-xl font-bold">Edit price & stock</h2><label class="grid gap-1 text-xs font-bold">Price<input
+                        v-model.number="itemEditForm.price"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        required
+                        class="min-h-11 rounded-lg border px-3 text-base font-normal"
+                    ></label><label class="grid gap-1 text-xs font-bold">Physical stock<input
+                        v-model.number="itemEditForm.stock"
+                        type="number"
+                        min="0"
+                        required
+                        class="min-h-11 rounded-lg border px-3 text-base font-normal"
+                    ></label>
+                <p class="text-xs text-stone-600">Reserved stock is {{items.find((item) => item.id === editingItemId)?.reserved_stock ?? 0}}; physical stock cannot be lower.</p><label class="flex min-h-11 items-center gap-2 text-sm font-bold"><input
+                        v-model="itemEditForm.is_active"
+                        type="checkbox"
+                        class="size-5"
+                    > Show on public page when available</label>
+                <div class="grid grid-cols-2 gap-2"><button
+                        type="submit"
+                        :disabled="saving"
+                        class="min-h-12 rounded-xl bg-emerald-800 font-bold text-white"
+                    >{{ saving ? 'Saving…' : 'Save changes' }}</button><button
+                        type="button"
+                        class="min-h-12 rounded-xl border font-bold"
+                        @click="editingItemId = null"
+                    >Cancel</button></div>
+            </form>
+        </div>
     </div>
 </template>

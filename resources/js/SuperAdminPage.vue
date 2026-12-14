@@ -67,6 +67,7 @@ const varietyLastPage = ref(1);
 const varietyTotal = ref(0);
 const varietySearch = ref('');
 const varietyListLoading = ref(false);
+const fruitTypes = ref<string[]>([]);
 const nurseryForm = reactive({
     name: '',
     slug: '',
@@ -84,6 +85,7 @@ const managerForm = reactive({
     is_active: true,
 });
 const varietyForm = reactive({ fruit_type: 'apple', name: '' });
+const newFruitType = ref('');
 
 let nurserySearchTimer: ReturnType<typeof setTimeout> | undefined;
 let varietySearchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -389,13 +391,23 @@ async function saveVariety(): Promise<void> {
     errorMessage.value = '';
 
     try {
-        await request('/api/varieties', { method: 'POST', body: JSON.stringify(varietyForm) });
+        const fruitType = varietyForm.fruit_type === '__new__' ? newFruitType.value.trim() : varietyForm.fruit_type;
+        await request('/api/varieties', { method: 'POST', body: JSON.stringify({ ...varietyForm, fruit_type: fruitType }) });
         const selectedNursery = selectedNurseryId.value === null ? '' : `?nursery_id=${selectedNurseryId.value}`;
         redirectWithSuccess('Variety master mein add ho gayi hai.', `/app/admin/varieties${selectedNursery}`);
     } catch (error) {
         errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.';
     } finally {
         saving.value = false;
+    }
+}
+
+async function loadFruitTypes(): Promise<void> {
+    const result = await request<{ data: string[] }>('/api/fruit-types');
+    fruitTypes.value = result.data;
+
+    if (!fruitTypes.value.includes(varietyForm.fruit_type)) {
+        varietyForm.fruit_type = fruitTypes.value[0] ?? '__new__';
     }
 }
 
@@ -417,7 +429,7 @@ onMounted(async () => {
 
     if (isVarietiesPage) {
         try {
-            await loadVarietyNurseries();
+            await Promise.all([loadVarietyNurseries(), loadFruitTypes()]);
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Nursery list load nahi hui.';
         }
@@ -606,10 +618,16 @@ onMounted(async () => {
                         <div><a href="/app/admin/varieties" class="text-sm font-bold text-emerald-800">← Back to varieties</a><h2 class="mt-3 text-2xl font-bold">Add global variety</h2><p class="mt-1 text-sm text-stone-600">Sabhi nurseries ke liye fruit type aur variety name add karein.</p></div>
                         <form class="grid gap-4" @submit.prevent="saveVariety">
                             <label class="grid gap-2 text-sm font-bold">Fruit type
-                                <input v-model="varietyForm.fruit_type" list="admin-fruit-types" required maxlength="80" placeholder="apple" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal">
+                                <select v-model="varietyForm.fruit_type" required class="min-h-12 rounded-xl border border-stone-300 bg-white px-4 text-base font-normal">
+                                    <option v-for="fruitType in fruitTypes" :key="fruitType" :value="fruitType" class="capitalize">{{ fruitType }}</option>
+                                    <option value="__new__">+ Add new fruit type</option>
+                                </select>
+                            </label>
+                            <label v-if="varietyForm.fruit_type === '__new__'" class="grid gap-2 text-sm font-bold">New fruit type
+                                <input v-model="newFruitType" required maxlength="80" pattern="[A-Za-z0-9_-]+" placeholder="e.g. kiwi" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal">
+                                <span class="text-xs font-normal text-stone-500">Letters, numbers, hyphen ya underscore use karein.</span>
                             </label>
                             <label class="grid gap-2 text-sm font-bold">Variety name<input v-model="varietyForm.name" required maxlength="150" placeholder="Super Chief" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal"></label>
-                            <datalist id="admin-fruit-types"><option value="apple" /><option value="persimmon" /><option value="plum" /><option value="apricot" /><option value="pear" /><option value="cherry" /></datalist>
                             <button type="submit" :disabled="saving" class="min-h-14 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-60">{{ saving ? 'Saving…' : 'Save variety' }}</button>
                         </form>
                     </section>

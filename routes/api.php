@@ -20,6 +20,7 @@ Route::middleware('web')->group(function (): void {
     Route::middleware(['auth:sanctum', 'role:super_admin,manager'])->get('/me', [AuthController::class, 'me'])->name('api.me');
 
     Route::middleware(['auth:sanctum', 'role:super_admin,manager'])->group(function (): void {
+        Route::get('fruit-types', [VarietyController::class, 'fruitTypes'])->name('api.fruit-types.index');
         Route::get('varieties', [VarietyController::class, 'index'])->name('api.varieties.index');
         Route::post('varieties', [VarietyController::class, 'store'])->name('api.varieties.store');
     });

@@ -14,6 +14,17 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class VarietyController extends Controller
 {
+    public function fruitTypes(): JsonResponse
+    {
+        return response()->json([
+            'data' => Variety::query()
+                ->whereNotNull('fruit_type')
+                ->distinct()
+                ->orderBy('fruit_type')
+                ->pluck('fruit_type'),
+        ]);
+    }
+
     public function index(ListVarietiesRequest $request): AnonymousResourceCollection
     {
         $filters = $request->validated();
