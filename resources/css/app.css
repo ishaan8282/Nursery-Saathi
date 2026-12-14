@@ -1,0 +1,8 @@
+@import 'tailwindcss';
+
+@source '../js/**/*.vue';
+@source '../views/*.blade.php';
+
+@theme {
+    --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
