@@ -3,37 +3,64 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Items\ListNurseryItemsRequest;
 use App\Http\Resources\PublicNurseryItemResource;
 use App\Models\Nursery;
 use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 
 class PublicNurseryController extends Controller
 {
-    public function show(Request $request, string $slug): JsonResponse
+    public function show(ListNurseryItemsRequest $request, string $slug): JsonResponse
     {
+        $filters = $request->validated();
         $nursery = Nursery::query()
             ->where('slug', $slug)
             ->where('is_active', true)
             ->firstOrFail();
 
-        $items = NurseryItem::withoutGlobalScope(NurseryScope::class)
+        $availableItems = NurseryItem::withoutGlobalScope(NurseryScope::class)
             ->with(['variety:id,fruit_type,name,is_active'])
-            ->where('nursery_id', $nursery->id)
-            ->where('is_active', true)
-            ->whereRaw('stock - reserved_stock > 0')
-            ->whereHas('variety.nurserySettings', fn (Builder $settings): Builder => $settings
-                ->withoutGlobalScope(NurseryScope::class)
-                ->where('nursery_id', $nursery->id)
-                ->where('is_active', true))
-            ->orderBy('type')
-            ->orderBy('variety_id')
-            ->orderBy('age_from')
-            ->orderBy('id')
-            ->paginate(12);
+            ->where('nursery_items.nursery_id', $nursery->id)
+            ->where('nursery_items.is_active', true)
+            ->whereRaw('nursery_items.stock - nursery_items.reserved_stock > 0')
+            ->whereHas('variety', fn (Builder $varieties): Builder => $varieties
+                ->where('varieties.is_active', true)
+                ->whereHas('nurserySettings', fn (Builder $settings): Builder => $settings
+                    ->withoutGlobalScope(NurseryScope::class)
+                    ->where('nursery_varieties.nursery_id', $nursery->id)
+                    ->where('nursery_varieties.is_active', true)));
+
+        $typeCounts = (clone $availableItems)
+            ->selectRaw('nursery_items.type as item_type')
+            ->selectRaw('COUNT(*) as item_count')
+            ->groupBy('nursery_items.type')
+            ->pluck('item_count', 'item_type');
+        $fruitTypesQuery = (clone $availableItems);
+
+        if (! empty($filters['type'])) {
+            $fruitTypesQuery->where('nursery_items.type', $filters['type']);
+        }
+
+        $fruitTypes = $fruitTypesQuery
+            ->join('varieties', 'nursery_items.variety_id', '=', 'varieties.id')
+            ->select('varieties.fruit_type')
+            ->distinct()
+            ->orderBy('varieties.fruit_type')
+            ->pluck('varieties.fruit_type');
+
+        $itemsQuery = (clone $availableItems)
+            ->when(! empty($filters['type']), fn (Builder $query): Builder => $query->where('nursery_items.type', $filters['type']))
+            ->when(! empty($filters['fruit_type']), fn (Builder $query): Builder => $query->whereHas('variety', fn (Builder $varieties): Builder => $varieties->where('varieties.fruit_type', $filters['fruit_type'])))
+            ->when(! empty($filters['search']), fn (Builder $query): Builder => $query->whereHas('variety', fn (Builder $varieties): Builder => $varieties->where('varieties.name', 'like', '%'.$filters['search'].'%')))
+            ->orderBy('nursery_items.type')
+            ->orderBy('nursery_items.variety_id')
+            ->orderBy('nursery_items.age_from')
+            ->orderBy('nursery_items.id');
+
+        $items = $itemsQuery->paginate($filters['per_page'] ?? 12);
 
         return response()->json([
             'data' => [
@@ -44,6 +71,13 @@ class PublicNurseryController extends Controller
                     'address' => $nursery->address,
                 ],
                 'items' => PublicNurseryItemResource::collection($items->items())->resolve($request),
+                'filters' => [
+                    'type_counts' => [
+                        'plant' => (int) ($typeCounts['plant'] ?? 0),
+                        'budwood' => (int) ($typeCounts['budwood'] ?? 0),
+                    ],
+                    'fruit_types' => $fruitTypes,
+                ],
             ],
             'links' => [
                 'next' => $items->nextPageUrl(),

@@ -26,6 +26,7 @@ class NurseryItem extends Model
         'reserved_stock',
         'pieces_per_bundle',
         'available_months',
+        'image_path',
         'is_active',
     ];
 

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-    import { computed, onMounted, reactive, ref } from 'vue';
+    import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
     interface ManagerUser { name: string; nursery?: { name: string; slug: string } | null }
-    interface Variety { id: number; fruit_type: string; name: string; is_active: boolean }
+interface Variety { id: number; fruit_type: string; name: string; is_active: boolean; nursery_is_active: boolean | null }
     interface Item {
         id: number; variety: Variety; type: 'plant' | 'budwood'; age_label: string | null; unit: 'plant' | 'stick';
         price: string; stock: number; reserved_stock: number; available_stock: number; pieces_per_bundle: number | null;
-        bundle_price: string | null; available_months: number[] | null; is_active: boolean;
+        bundle_price: string | null; available_months: number[] | null; is_active: boolean; image_url: string | null;
     }
     interface Customer { id: number; name: string; phone: string; village_city: string | null; address: string | null; notes: string | null; aadhaar_masked: string | null; bookings_count: number }
     interface BookingLine { id: number; item_description: string; quantity: number; rate: string; line_total: string }
@@ -30,8 +30,8 @@
 
     const props = defineProps<{ user: ManagerUser }>();
     const emit = defineEmits<{ logout: [] }>();
-    const sectionMatch = window.location.pathname.match(/^\/app\/manager(?:\/([^/]+))?/);
-    const section = computed(() => sectionMatch?.[1] ?? 'stock');
+    const currentPath = ref(window.location.pathname);
+    const section = computed(() => currentPath.value.match(/^\/app\/manager(?:\/([^/]+))?/)?.[1] ?? 'stock');
     const menuItems = [
         { key: 'stock', label: 'Stock & rates', icon: '📦', href: '/app/manager/stock' },
         { key: 'varieties', label: 'Varieties', icon: '🌱', href: '/app/manager/varieties' },
@@ -46,6 +46,8 @@
     ];
     const loading = ref(false);
     const saving = ref(false);
+    const stockFormOpen = ref(false);
+    const bookingFormOpen = ref(false);
     const errorMessage = ref('');
     const successMessage = ref('');
     const varieties = ref<Variety[]>([]);
@@ -61,11 +63,17 @@
     const varietyPage = ref(1);
     const varietyLastPage = ref(1);
     const varietyTotal = ref(0);
-    const itemForm = reactive({ variety_id: 0, type: 'plant' as 'plant' | 'budwood', age_from: 1, age_to: null as number | null, price: 100, stock: 0, pieces_per_bundle: null as number | null, available_months: [] as number[] });
+    const itemForm = reactive({ variety_id: 0, type: 'plant' as 'plant' | 'budwood', age_from: 1, age_to: null as number | null, price: 100, stock: 0, pieces_per_bundle: null as number | null, available_months: [] as number[], image: null as File | null });
+    const itemImagePreview = ref('');
+    const itemImageInput = ref<HTMLInputElement | null>(null);
     const varietyForm = reactive({ fruit_type: 'apple', name: '' });
     const newFruitType = ref('');
     const editingItemId = ref<number | null>(null);
     const itemEditForm = reactive({ price: 0, stock: 0, is_active: true, pieces_per_bundle: null as number | null, available_months: [] as number[] });
+    const itemEditImage = ref<File | null>(null);
+    const itemEditImagePreview = ref('');
+    const itemEditImageInput = ref<HTMLInputElement | null>(null);
+    const removeItemImage = ref(false);
     const customers = ref<Customer[]>([]);
     const customerTotal = ref(0);
     const customerPage = ref(1);
@@ -96,12 +104,19 @@
     const reportPage = ref(1);
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestLoad = 0;
+    let sectionLoadId = 0;
 
     const bookingEstimate = computed(() => bookingLines.value.reduce((total, line) => {
         const item = bookingItems.value.find((entry) => entry.id === line.nursery_item_id);
 
         return total + (item ? Number(item.price) * line.quantity : 0);
     }, 0));
+    const bookingFormValid = computed(() => selectedCustomer.value !== null
+        && bookingLines.value.length > 0
+        && bookingLines.value.every((line, index) => line.nursery_item_id > 0
+            && Number.isInteger(line.quantity)
+            && line.quantity > 0
+            && bookingLineWarning(index) === ''));
     const reportExportUrl = computed(() => `/api/reports/sales/export?from=${encodeURIComponent(reportFrom.value)}&to=${encodeURIComponent(reportTo.value)}`);
 
     function csrfToken(): string {
@@ -113,7 +128,8 @@
         const headers = new Headers(options.headers);
         headers.set('Accept', 'application/json');
         if (options.body) {
-            headers.set('Content-Type', 'application/json');
+            const isMultipart = options.body instanceof FormData;
+            if (!isMultipart) headers.set('Content-Type', 'application/json');
             const token = csrfToken();
             if (token) headers.set('X-XSRF-TOKEN', token);
         }
@@ -133,6 +149,44 @@
 
     function formatInr(value: string | number): string {
         return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(value));
+    }
+
+    function bookingLineWarning(lineIndex: number): string {
+        const line = bookingLines.value[lineIndex];
+        const item = bookingItems.value.find((entry) => entry.id === line?.nursery_item_id);
+
+        if (!line || !item || !Number.isInteger(line.quantity) || line.quantity < 1) return '';
+
+        if (bookingLines.value.filter((entry) => entry.nursery_item_id === line.nursery_item_id).length > 1) {
+            return 'Same item ko ek booking mein ek hi baar add karein.';
+        }
+
+        if (line.quantity > item.available_stock) {
+            return `Is item ke sirf ${item.available_stock} available hain, quantity ${line.quantity} hai. Quantity kam karein.`;
+        }
+
+        return '';
+    }
+
+    function bookingItemForLine(lineIndex: number): Item | undefined {
+        const itemId = bookingLines.value[lineIndex]?.nursery_item_id;
+
+        return bookingItems.value.find((item) => item.id === itemId);
+    }
+
+    function setItemImage(event: Event, forEditing = false): void {
+        const input = event.target as HTMLInputElement;
+        const image = input.files?.[0] ?? null;
+        const preview = forEditing ? itemEditImagePreview : itemImagePreview;
+        const previousPreview = preview.value;
+
+        if (previousPreview) URL.revokeObjectURL(previousPreview);
+
+        if (forEditing) itemEditImage.value = image;
+        else itemForm.image = image;
+
+        preview.value = image ? URL.createObjectURL(image) : '';
+        if (forEditing) removeItemImage.value = false;
     }
 
     async function loadVarieties(page = 1, perPage = 30): Promise<void> {
@@ -205,16 +259,25 @@
         saving.value = true;
         errorMessage.value = '';
         try {
-            const payload: Record<string, unknown> = { variety_id: itemForm.variety_id, type: itemForm.type, price: itemForm.price, stock: itemForm.stock };
+            const payload = new FormData();
+            payload.append('variety_id', String(itemForm.variety_id));
+            payload.append('type', itemForm.type);
+            payload.append('price', String(itemForm.price));
+            payload.append('stock', String(itemForm.stock));
             if (itemForm.type === 'plant') {
-                payload.age_from = itemForm.age_from;
-                payload.age_to = itemForm.age_to;
+                payload.append('age_from', String(itemForm.age_from));
+                if (itemForm.age_to !== null) payload.append('age_to', String(itemForm.age_to));
             } else {
-                payload.pieces_per_bundle = itemForm.pieces_per_bundle;
-                payload.available_months = itemForm.available_months;
+                if (itemForm.pieces_per_bundle !== null) payload.append('pieces_per_bundle', String(itemForm.pieces_per_bundle));
+                itemForm.available_months.forEach((month) => payload.append('available_months[]', String(month)));
             }
-            await request('/api/items', { method: 'POST', body: JSON.stringify(payload) });
-            Object.assign(itemForm, { type: 'plant', age_from: 1, age_to: null, price: 100, stock: 0, pieces_per_bundle: null, available_months: [] });
+            if (itemForm.image) payload.append('image', itemForm.image);
+            await request('/api/items', { method: 'POST', body: payload });
+            Object.assign(itemForm, { type: 'plant', age_from: 1, age_to: null, price: 100, stock: 0, pieces_per_bundle: null, available_months: [], image: null });
+            if (itemImagePreview.value) URL.revokeObjectURL(itemImagePreview.value);
+            itemImagePreview.value = '';
+            if (itemImageInput.value) itemImageInput.value.value = '';
+            stockFormOpen.value = false;
             itemPage.value = 1;
             showSuccess('Stock item add ho gaya hai.');
             await loadItems(1);
@@ -228,6 +291,11 @@
     function editItem(item: Item): void {
         editingItemId.value = item.id;
         Object.assign(itemEditForm, { price: Number(item.price), stock: item.stock, is_active: item.is_active, pieces_per_bundle: item.pieces_per_bundle, available_months: item.available_months ?? [] });
+        itemEditImage.value = null;
+        removeItemImage.value = false;
+        if (itemEditImagePreview.value) URL.revokeObjectURL(itemEditImagePreview.value);
+        itemEditImagePreview.value = '';
+        if (itemEditImageInput.value) itemEditImageInput.value.value = '';
     }
 
     async function updateItem(item: Item): Promise<void> {
@@ -235,12 +303,32 @@
         errorMessage.value = '';
         try {
             await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(itemEditForm) });
+            if (itemEditImage.value || removeItemImage.value) {
+                const imagePayload = new FormData();
+                if (itemEditImage.value) imagePayload.append('image', itemEditImage.value);
+                else imagePayload.append('remove_image', '1');
+                await request(`/api/items/${item.id}/image`, { method: 'POST', body: imagePayload });
+            }
+            if (itemEditImagePreview.value) URL.revokeObjectURL(itemEditImagePreview.value);
+            itemEditImagePreview.value = '';
             editingItemId.value = null;
             showSuccess('Price aur stock update ho gaya hai.');
             await loadItems();
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Item update nahi hua.';
         } finally { saving.value = false; }
+    }
+
+    function removeEditingPhoto(): void {
+        itemEditImage.value = null;
+        if (itemEditImagePreview.value) URL.revokeObjectURL(itemEditImagePreview.value);
+        itemEditImagePreview.value = '';
+        if (itemEditImageInput.value) itemEditImageInput.value.value = '';
+        removeItemImage.value = Boolean(items.value.find((item) => item.id === editingItemId.value)?.image_url);
+    }
+
+    function keepExistingPhoto(): void {
+        removeItemImage.value = false;
     }
 
     async function toggleItem(item: Item): Promise<void> {
@@ -273,6 +361,24 @@
             await Promise.all([loadVarieties(1), loadFruitTypes()]);
         } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.'; }
         finally { saving.value = false; }
+    }
+
+    async function setVarietyActive(variety: Variety): Promise<void> {
+        const nextActive = variety.nursery_is_active === false;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/my/varieties/${variety.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ is_active: nextActive }),
+            });
+            showSuccess(`${variety.name} ${nextActive ? 'aapki nursery mein enabled' : 'aapki nursery mein disabled'} hai.`);
+            await loadVarieties(varietyPage.value);
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Variety status update nahi hua.';
+        } finally {
+            saving.value = false;
+        }
     }
 
     async function loadCustomers(page = customerPage.value): Promise<void> {
@@ -395,6 +501,7 @@
             bookingCustomerSearch.value = '';
             Object.assign(bookingForm, { booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
             bookingLines.value = [{ nursery_item_id: 0, quantity: 1 }];
+            bookingFormOpen.value = false;
             showSuccess('Booking save ho gayi. Confirm karne par stock reserve hoga.');
             await loadBookings(1);
         } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking save nahi hui.'; }
@@ -447,15 +554,68 @@
         finally { loading.value = false; }
     }
 
-    onMounted(async () => {
+    async function loadSectionData(): Promise<void> {
+        const requestId = ++sectionLoadId;
+
         try {
             if (section.value === 'stock') await loadStockPage();
-                            else if (section.value === 'varieties') await Promise.all([loadVarieties(), loadFruitTypes()]);
+            else if (section.value === 'varieties') await Promise.all([loadVarieties(), loadFruitTypes()]);
             else if (section.value === 'customers') await loadCustomers(1);
             else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
             else if (section.value === 'reports') await loadReport(1);
-            else window.location.replace('/app/manager/stock');
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui.'; }
+            else {
+                window.history.replaceState({}, '', '/app/manager/stock');
+                currentPath.value = '/app/manager/stock';
+                await loadStockPage();
+            }
+        } catch (error) {
+            if (requestId === sectionLoadId) errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui.';
+        }
+    }
+
+    function navigateTo(path: string): void {
+        if (path === currentPath.value) return;
+
+        window.history.pushState({}, '', path);
+        currentPath.value = path;
+        stockFormOpen.value = false;
+        bookingFormOpen.value = false;
+        showVarietyForm.value = false;
+        customerFormOpen.value = false;
+        paymentBookingId.value = null;
+        customerDetail.value = null;
+        errorMessage.value = '';
+        window.scrollTo(0, 0);
+        void loadSectionData();
+    }
+
+    function navigateFromMenu(event: MouseEvent, path: string): void {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+        event.preventDefault();
+        navigateTo(path);
+    }
+
+    function handlePopState(): void {
+        currentPath.value = window.location.pathname;
+        stockFormOpen.value = false;
+        bookingFormOpen.value = false;
+        showVarietyForm.value = false;
+        customerFormOpen.value = false;
+        paymentBookingId.value = null;
+        customerDetail.value = null;
+        errorMessage.value = '';
+        void loadSectionData();
+    }
+
+    onMounted(() => {
+        window.addEventListener('popstate', handlePopState);
+        void loadSectionData();
+    });
+
+    onBeforeUnmount(() => {
+        window.removeEventListener('popstate', handlePopState);
+        if (searchTimer) clearTimeout(searchTimer);
     });
 </script>
 
@@ -498,6 +658,7 @@
                         v-for="item in menuItems"
                         :key="item.key"
                         :href="item.href"
+                        @click="navigateFromMenu($event, item.href)"
                         :aria-current="section === item.key ? 'page' : undefined"
                         class="flex min-h-11 items-center gap-2 rounded-xl px-2 text-xs font-bold sm:px-3 sm:text-sm"
                         :class="section === item.key ? 'bg-emerald-50 text-emerald-950' : 'text-stone-600 hover:bg-stone-50'"
@@ -525,13 +686,17 @@
                     v-if="section === 'stock'"
                     class="grid content-start gap-5"
                 >
-                    <div>
-                        <p class="text-sm font-semibold text-emerald-800">Namaste, {{ props.user.name }}</p>
-                        <h1 class="mt-1 text-3xl font-bold tracking-tight">Stock & rates</h1>
-                        <p class="mt-1 text-sm text-stone-600">Stock sirf aapko dikhta hai. Public page par quantity nahi dikhegi.</p>
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <p class="text-sm font-semibold text-emerald-800">Namaste, {{ props.user.name }}</p>
+                            <h1 class="mt-1 text-3xl font-bold tracking-tight">Stock & rates</h1>
+                            <p class="mt-1 text-sm text-stone-600">Stock sirf aapko dikhta hai. Public page par quantity nahi dikhegi.</p>
+                        </div>
+                        <button type="button" :aria-expanded="stockFormOpen" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="stockFormOpen = !stockFormOpen">{{ stockFormOpen ? 'Close form' : '+ Add stock item' }}</button>
                     </div>
                     <div class="grid items-start gap-5">
                         <form
+                            v-if="stockFormOpen"
                             class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5"
                             @submit.prevent="saveItem"
                         >
@@ -620,6 +785,13 @@
                                         required
                                         class="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-2 text-base font-normal"
                                     ></label></div>
+                            <div class="grid gap-2 rounded-xl border border-stone-200 bg-white p-3">
+                                <label class="grid gap-1 text-xs font-bold">Photo for public page (optional)
+                                    <input ref="itemImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="min-h-11 rounded-lg border border-stone-300 p-2 text-sm font-normal" @change="setItemImage($event)">
+                                </label>
+                                <p class="text-xs text-stone-500">JPG, PNG, ya WebP · maximum 2 MB</p>
+                                <img v-if="itemImagePreview" :src="itemImagePreview" alt="Selected item photo preview" class="aspect-[4/3] w-full rounded-xl object-cover sm:max-w-xs">
+                            </div>
                             <button
                                 type="submit"
                                 :disabled="saving || varieties.length === 0"
@@ -671,9 +843,9 @@
                                         class="grid gap-3 rounded-2xl border border-stone-200 p-4"
                                     >
                                         <div class="flex justify-between gap-3">
-                                            <div>
-                                                <p class="font-bold">{{ item.variety.name }}</p>
-                                                <p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p>
+                                            <div class="flex min-w-0 items-center gap-3">
+                                                <img v-if="item.image_url" :src="item.image_url" :alt="`${item.variety.name} photo`" class="size-12 shrink-0 rounded-lg object-cover">
+                                                <div><p class="font-bold">{{ item.variety.name }}</p><p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div>
                                             </div><span
                                                 class="h-fit rounded-full px-2 py-1 text-xs font-bold"
                                                 :class="item.is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-200 text-stone-700'"
@@ -727,8 +899,8 @@
                                                 :key="item.id"
                                                 class="border-b last:border-0"
                                             >
-                                                <td class="px-3 py-4"><b>{{ item.variety.name }}</b>
-                                                    <p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p>
+                                                <td class="px-3 py-4"><div class="flex items-center gap-3"><img v-if="item.image_url" :src="item.image_url" :alt="`${item.variety.name} photo`" class="size-10 rounded-lg object-cover"><div><b>{{ item.variety.name }}</b>
+                                                    <p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div></div>
                                                 </td>
                                                 <td class="px-3 py-4">₹{{ formatInr(item.price) }} / {{ item.unit }}</td>
                                                 <td class="px-3 py-4">{{ item.stock }}</td>
@@ -780,7 +952,7 @@
                         <div>
                             <p class="text-sm font-semibold text-emerald-800">Owner managed</p>
                             <h1 class="mt-1 text-3xl font-bold">Varieties</h1>
-                            <p class="mt-1 text-sm text-stone-600">Missing variety yahan add karein, phir Stock page par uska item banayein.</p>
+                            <p class="mt-1 text-sm text-stone-600">Jo variety aapke paas nahi hai use disable karein. Disabled variety aur uska stock public page par nahi dikhega.</p>
                         </div><button
                             type="button"
                             class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white"
@@ -835,15 +1007,16 @@
                                 v-for="variety in varieties"
                                 :key="variety.id"
                                 class="flex items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"
-                            ><span><b>{{ variety.name }}</b><span class="ml-1 text-xs capitalize text-stone-600">· {{ variety.fruit_type }}</span></span><span class="text-xs font-bold text-emerald-800">Active</span></li>
+                            ><div class="grid gap-2"><span><b>{{ variety.name }}</b><span class="ml-1 text-xs capitalize text-stone-600">· {{ variety.fruit_type }}</span></span><span class="w-fit rounded-full px-2.5 py-1 text-xs font-bold" :class="variety.nursery_is_active === false ? 'bg-stone-100 text-stone-700' : 'bg-emerald-100 text-emerald-900'">{{ variety.nursery_is_active === false ? 'Disabled in your nursery' : 'Enabled in your nursery' }}</span><button type="button" :disabled="saving" class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-50" :class="variety.nursery_is_active === false ? 'border-emerald-300 text-emerald-800' : 'border-amber-300 text-amber-900'" @click="setVarietyActive(variety)">{{ variety.nursery_is_active === false ? 'Enable variety' : 'Disable variety' }}</button></div></li>
                         </ul>
                         <div class="hidden overflow-x-auto sm:block">
-                            <table class="w-full min-w-[480px] text-left text-sm">
+                            <table class="w-full min-w-[600px] text-left text-sm">
                                 <thead>
                                     <tr class="border-b text-xs uppercase text-stone-500">
                                         <th class="px-3 py-3">Fruit type</th>
                                         <th class="px-3 py-3">Variety name</th>
-                                        <th class="px-3 py-3">Master status</th>
+                                        <th class="px-3 py-3">Your nursery</th>
+                                        <th class="px-3 py-3 text-right">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -854,7 +1027,8 @@
                                     >
                                         <td class="px-3 py-4 capitalize">{{ variety.fruit_type }}</td>
                                         <td class="px-3 py-4 font-bold">{{ variety.name }}</td>
-                                        <td class="px-3 py-4"><span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900">Active</span></td>
+                                        <td class="px-3 py-4"><span class="rounded-full px-2.5 py-1 text-xs font-bold" :class="variety.nursery_is_active === false ? 'bg-stone-100 text-stone-700' : 'bg-emerald-100 text-emerald-900'">{{ variety.nursery_is_active === false ? 'Disabled' : 'Enabled' }}</span></td>
+                                        <td class="px-3 py-4 text-right"><button type="button" :disabled="saving" class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-50" :class="variety.nursery_is_active === false ? 'border-emerald-300 text-emerald-800' : 'border-amber-300 text-amber-900'" @click="setVarietyActive(variety)">{{ variety.nursery_is_active === false ? 'Enable' : 'Disable' }}</button></td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -943,8 +1117,8 @@
                             class="py-7 text-center text-sm text-stone-600"
                         >Customer nahi mile.</p>
                         <ul
-                            v-else
-                            class="grid gap-2"
+                            v-else-if="!loading"
+                            class="grid gap-2 sm:hidden"
                         >
                             <li
                                 v-for="customer in customers"
@@ -964,6 +1138,30 @@
                                 >Booking history</button>
                             </li>
                         </ul>
+                        <div v-if="!loading && customers.length > 0" class="hidden overflow-x-auto sm:block">
+                            <table class="w-full min-w-[760px] text-left text-sm">
+                                <thead>
+                                    <tr class="border-b border-stone-200 text-xs uppercase tracking-wide text-stone-500">
+                                        <th class="px-3 py-3">Customer</th>
+                                        <th class="px-3 py-3">Phone</th>
+                                        <th class="px-3 py-3">Village / city</th>
+                                        <th class="px-3 py-3">Bookings</th>
+                                        <th class="px-3 py-3">Aadhaar</th>
+                                        <th class="px-3 py-3 text-right">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="customer in customers" :key="customer.id" class="border-b border-stone-100 last:border-0">
+                                        <td class="px-3 py-4 font-bold">{{ customer.name }}</td>
+                                        <td class="px-3 py-4">{{ customer.phone }}</td>
+                                        <td class="px-3 py-4">{{ customer.village_city || '—' }}</td>
+                                        <td class="px-3 py-4">{{ customer.bookings_count }}</td>
+                                        <td class="px-3 py-4 font-mono text-xs">{{ customer.aadhaar_masked || '—' }}</td>
+                                        <td class="px-3 py-3 text-right"><button type="button" class="min-h-10 rounded-lg border border-stone-300 px-3 text-xs font-bold" @click="showCustomer(customer)">Booking history</button></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
                         <nav
                             v-if="customerLastPage > 1"
                             class="flex justify-between border-t pt-3"
@@ -1016,11 +1214,15 @@
                     v-else-if="section === 'bookings'"
                     class="grid content-start gap-5"
                 >
-                    <div>
-                        <h1 class="text-3xl font-bold">Bookings</h1>
-                        <p class="mt-1 text-sm text-stone-600">Phone par aaye order yahan record karein. Confirm karne par stock reserve hota hai.</p>
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                            <h1 class="text-3xl font-bold">Bookings</h1>
+                            <p class="mt-1 text-sm text-stone-600">Phone par aaye order yahan record karein. Confirm karne par stock reserve hota hai.</p>
+                        </div>
+                        <button type="button" :aria-expanded="bookingFormOpen" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="bookingFormOpen = !bookingFormOpen">{{ bookingFormOpen ? 'Close form' : '+ New booking' }}</button>
                     </div>
                     <form
+                        v-if="bookingFormOpen"
                         class="grid gap-3 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-4 sm:p-5"
                         @submit.prevent="saveBooking"
                     >
@@ -1118,6 +1320,7 @@
                                     v-model.number="line.quantity"
                                     type="number"
                                     min="1"
+                                    :max="bookingItemForLine(index)?.available_stock"
                                     required
                                     aria-label="Quantity"
                                     class="min-h-11 w-full rounded-lg border px-2 text-base"
@@ -1126,7 +1329,7 @@
                                     class="rounded-lg text-red-800"
                                     aria-label="Remove item"
                                     @click="removeBookingLine(index)"
-                                >×</button></div><button
+                                >×</button><p v-if="bookingLineWarning(index)" class="col-span-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold leading-5 text-red-800" role="alert">{{ bookingLineWarning(index) }}</p></div><button
                                 type="button"
                                 class="min-h-10 justify-self-start text-sm font-bold text-emerald-900"
                                 @click="addBookingLine"
@@ -1138,9 +1341,9 @@
                                 class="rounded-xl border bg-white px-3 py-2 text-base font-normal"
                             ></textarea></label>
                         <div class="flex flex-wrap items-center justify-between gap-3">
-                            <p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><button
+                            <div><p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><p class="mt-1 text-xs text-stone-600">Save se pehle stock check hoga. Confirm karne par stock reserve hoga.</p></div><button
                                 type="submit"
-                                :disabled="saving || !selectedCustomer || bookingItems.length === 0"
+                                :disabled="saving || !bookingFormValid || bookingItems.length === 0"
                                 class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50"
                             >{{ saving ? 'Saving…' : 'Save booking' }}</button>
                         </div>
@@ -1467,7 +1670,18 @@
                         required
                         class="min-h-11 rounded-lg border px-3 text-base font-normal"
                     ></label>
-                <p class="text-xs text-stone-600">Reserved stock is {{items.find((item) => item.id === editingItemId)?.reserved_stock ?? 0}}; physical stock cannot be lower.</p><label class="flex min-h-11 items-center gap-2 text-sm font-bold"><input
+                <p class="text-xs text-stone-600">Reserved stock is {{items.find((item) => item.id === editingItemId)?.reserved_stock ?? 0}}; physical stock cannot be lower.</p>
+                <section class="grid gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
+                    <p class="text-xs font-bold">Public catalogue photo</p>
+                    <img v-if="itemEditImagePreview || (items.find((item) => item.id === editingItemId)?.image_url && !removeItemImage)" :src="itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url || ''" alt="Current item photo" class="aspect-[4/3] w-full rounded-xl object-cover">
+                    <label class="grid gap-1 text-xs font-semibold">{{ itemEditImage || items.find((item) => item.id === editingItemId)?.image_url ? 'Replace photo' : 'Add photo' }}
+                        <input ref="itemEditImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="min-h-11 rounded-lg border border-stone-300 bg-white p-2 text-sm font-normal" @change="setItemImage($event, true)">
+                    </label>
+                    <button v-if="itemEditImage || (items.find((item) => item.id === editingItemId)?.image_url && !removeItemImage)" type="button" class="min-h-10 justify-self-start text-xs font-bold text-red-800 underline" @click="removeEditingPhoto">Remove photo</button>
+                    <button v-else-if="removeItemImage" type="button" class="min-h-10 justify-self-start text-xs font-bold text-emerald-800 underline" @click="keepExistingPhoto">Keep current photo</button>
+                    <p class="text-[11px] text-stone-500">JPG, PNG, ya WebP · maximum 2 MB</p>
+                </section>
+                <label class="flex min-h-11 items-center gap-2 text-sm font-bold"><input
                         v-model="itemEditForm.is_active"
                         type="checkbox"
                         class="size-5"

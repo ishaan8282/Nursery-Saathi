@@ -19,6 +19,9 @@ class VarietyResource extends JsonResource
             'fruit_type' => $this->fruit_type,
             'name' => $this->name,
             'is_active' => $this->is_active,
+            'nursery_is_active' => array_key_exists('nursery_is_active', $this->resource->getAttributes())
+                ? ($this->nursery_is_active === null ? true : (bool) $this->nursery_is_active)
+                : null,
         ];
     }
 }

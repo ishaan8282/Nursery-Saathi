@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Items\ListNurseryItemsRequest;
 use App\Http\Requests\Items\StoreNurseryItemRequest;
+use App\Http\Requests\Items\UpdateNurseryItemImageRequest;
 use App\Http\Requests\Items\UpdateNurseryItemRequest;
 use App\Http\Resources\NurseryItemResource;
 use App\Models\NurseryItem;
@@ -15,7 +16,10 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
 
 class NurseryItemController extends Controller
 {
@@ -50,40 +54,110 @@ class NurseryItemController extends Controller
     public function store(StoreNurseryItemRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $attributes = [
-            'nursery_id' => $request->user()->nursery_id,
-            'variety_id' => $data['variety_id'],
-            'type' => $data['type'],
-            'age_from' => $data['age_from'] ?? null,
-            'age_to' => $data['age_to'] ?? null,
-            'price' => $data['price'],
-            'stock' => $data['stock'],
-            'pieces_per_bundle' => $data['pieces_per_bundle'] ?? null,
-            'available_months' => $data['available_months'] ?? null,
-            'is_active' => true,
-        ];
-        $variantKey = NurseryItem::variantKeyFor($data['type'], $data['age_from'] ?? null, $data['age_to'] ?? null);
-        NurseryVariety::firstOrCreate(
-            ['nursery_id' => $request->user()->nursery_id, 'variety_id' => $data['variety_id']],
-            ['is_active' => true],
-        );
-        $existingItem = NurseryItem::withoutGlobalScope(NurseryScope::class)
-            ->withTrashed()
-            ->where('nursery_id', $request->user()->nursery_id)
-            ->where('variety_id', $data['variety_id'])
-            ->where('variant_key', $variantKey)
-            ->first();
+        $nurseryId = $request->user()->nursery_id;
+        $imagePath = null;
 
-        if ($existingItem?->trashed()) {
-            $existingItem->restore();
-            $existingItem->update($attributes);
+        if ($request->hasFile('image')) {
+            $imagePath = $request->file('image')->storePublicly('nursery-items/'.$nurseryId, 'public');
 
-            return (new NurseryItemResource($existingItem->load('variety')))->response();
+            if ($imagePath === false) {
+                throw new RuntimeException('Nursery item image could not be saved.');
+            }
         }
 
-        $item = NurseryItem::create($attributes);
+        try {
+            [$item, $oldImagePath, $created] = DB::transaction(function () use ($data, $nurseryId, $imagePath): array {
+                $attributes = [
+                    'nursery_id' => $nurseryId,
+                    'variety_id' => $data['variety_id'],
+                    'type' => $data['type'],
+                    'age_from' => $data['age_from'] ?? null,
+                    'age_to' => $data['age_to'] ?? null,
+                    'price' => $data['price'],
+                    'stock' => $data['stock'],
+                    'pieces_per_bundle' => $data['pieces_per_bundle'] ?? null,
+                    'available_months' => $data['available_months'] ?? null,
+                    'image_path' => $imagePath,
+                    'is_active' => true,
+                ];
+                $variantKey = NurseryItem::variantKeyFor($data['type'], $data['age_from'] ?? null, $data['age_to'] ?? null);
 
-        return (new NurseryItemResource($item->load('variety')))->response()->setStatusCode(201);
+                NurseryVariety::firstOrCreate(
+                    ['nursery_id' => $nurseryId, 'variety_id' => $data['variety_id']],
+                    ['is_active' => true],
+                );
+                $existingItem = NurseryItem::withoutGlobalScope(NurseryScope::class)
+                    ->withTrashed()
+                    ->where('nursery_id', $nurseryId)
+                    ->where('variety_id', $data['variety_id'])
+                    ->where('variant_key', $variantKey)
+                    ->first();
+
+                if ($existingItem?->trashed()) {
+                    $oldImagePath = $existingItem->image_path;
+
+                    if ($imagePath === null) {
+                        unset($attributes['image_path']);
+                    }
+
+                    $existingItem->restore();
+                    $existingItem->update($attributes);
+
+                    return [$existingItem, $oldImagePath, false];
+                }
+
+                return [NurseryItem::create($attributes), null, true];
+            });
+        } catch (Throwable $exception) {
+            if ($imagePath !== null) {
+                Storage::disk('public')->delete($imagePath);
+            }
+
+            throw $exception;
+        }
+
+        if ($oldImagePath !== null && $oldImagePath !== $imagePath) {
+            Storage::disk('public')->delete($oldImagePath);
+        }
+
+        return (new NurseryItemResource($item->load('variety')))->response()->setStatusCode($created ? 201 : 200);
+    }
+
+    public function updateImage(UpdateNurseryItemImageRequest $request, NurseryItem $item): NurseryItemResource
+    {
+        $data = $request->validated();
+        $newImagePath = null;
+
+        if ($request->hasFile('image')) {
+            $newImagePath = $request->file('image')->storePublicly('nursery-items/'.$request->user()->nursery_id, 'public');
+
+            if ($newImagePath === false) {
+                throw new RuntimeException('Nursery item image could not be saved.');
+            }
+        }
+
+        try {
+            [$item, $oldImagePath] = DB::transaction(function () use ($item, $data, $newImagePath): array {
+                $lockedItem = NurseryItem::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
+                $oldImagePath = $lockedItem->image_path;
+                $lockedItem->image_path = ($data['remove_image'] ?? false) ? null : $newImagePath;
+                $lockedItem->save();
+
+                return [$lockedItem, $oldImagePath];
+            });
+        } catch (Throwable $exception) {
+            if ($newImagePath !== null) {
+                Storage::disk('public')->delete($newImagePath);
+            }
+
+            throw $exception;
+        }
+
+        if ($oldImagePath !== null && $oldImagePath !== $newImagePath) {
+            Storage::disk('public')->delete($oldImagePath);
+        }
+
+        return new NurseryItemResource($item->load('variety'));
     }
 
     public function update(UpdateNurseryItemRequest $request, NurseryItem $item): NurseryItemResource

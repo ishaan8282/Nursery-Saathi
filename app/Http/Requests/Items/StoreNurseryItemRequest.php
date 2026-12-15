@@ -41,6 +41,7 @@ class StoreNurseryItemRequest extends FormRequest
             'pieces_per_bundle' => ['nullable', 'integer', 'min:1', 'max:10000', 'prohibited_if:type,plant'],
             'available_months' => ['nullable', 'array', 'max:12', 'prohibited_if:type,plant'],
             'available_months.*' => ['integer', 'between:1,12', 'distinct'],
+            'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048', 'dimensions:max_width=2400,max_height=2400'],
         ];
     }
 

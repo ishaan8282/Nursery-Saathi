@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Storage;
 
 class PublicNurseryItemResource extends JsonResource
 {
@@ -18,6 +19,7 @@ class PublicNurseryItemResource extends JsonResource
 
         return [
             'id' => $this->id,
+            'image_url' => $this->image_path === null ? null : Storage::disk('public')->url($this->image_path),
             'variety' => [
                 'fruit_type' => $this->variety->fruit_type,
                 'name' => $this->variety->name,

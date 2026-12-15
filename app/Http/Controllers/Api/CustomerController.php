@@ -8,6 +8,7 @@ use App\Http\Requests\Customers\StoreCustomerRequest;
 use App\Http\Resources\CustomerResource;
 use App\Models\Customer;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -40,7 +41,7 @@ class CustomerController extends Controller
 
     public function show(Customer $customer): CustomerResource
     {
-        $customer->loadCount('bookings')->load(['bookings' => fn (Builder $bookings): Builder => $bookings
+        $customer->loadCount('bookings')->load(['bookings' => fn (HasMany $bookings): HasMany => $bookings
             ->withSum('payments', 'amount')
             ->with('lines')
             ->latest('booking_date')

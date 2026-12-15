@@ -63,6 +63,19 @@ class BookingController extends Controller
             abort_unless($items->count() === $itemIds->count(), 404);
             abort_unless($items->every(fn (NurseryItem $item): bool => $item->is_active), 422, 'One or more stock items are inactive.');
 
+            foreach ($data['lines'] as $lineIndex => $line) {
+                $item = $items->get($line['nursery_item_id']);
+                $available = max(0, $item->stock - $item->reserved_stock);
+
+                if ($line['quantity'] > $available) {
+                    $itemDescription = $this->describeItem($item);
+
+                    throw ValidationException::withMessages([
+                        "lines.{$lineIndex}.quantity" => "{$itemDescription}: stock {$item->stock}, reserved {$item->reserved_stock}, available {$available}; aapne {$line['quantity']} maange hain. Quantity kam karein ya stock update karein.",
+                    ]);
+                }
+            }
+
             $booking = Booking::create([
                 'nursery_id' => $user->nursery_id,
                 'customer_id' => $customer->id,
@@ -81,17 +94,11 @@ class BookingController extends Controller
                 $lineTotalCents = $rateCents * $line['quantity'];
                 $totalCents += $lineTotalCents;
 
-                $description = $item->variety->fruit_type.' · '.$item->variety->name.' · '.(
-                    $item->type === 'plant'
-                        ? ($item->age_from === $item->age_to ? "{$item->age_from} year plant" : "{$item->age_from}-{$item->age_to} years plant")
-                        : 'Budwood stick'
-                );
-
                 BookingLine::create([
                     'nursery_id' => $user->nursery_id,
                     'booking_id' => $booking->id,
                     'nursery_item_id' => $item->id,
-                    'item_description' => $description,
+                    'item_description' => $this->describeItem($item),
                     'quantity' => $line['quantity'],
                     'rate' => $item->price,
                     'line_total' => number_format($lineTotalCents / 100, 2, '.', ''),
@@ -110,6 +117,15 @@ class BookingController extends Controller
         return (new BookingResource($booking->load(['customer', 'lines'])->loadSum('payments', 'amount')))
             ->response()
             ->setStatusCode(201);
+    }
+
+    private function describeItem(NurseryItem $item): string
+    {
+        return $item->variety->fruit_type.' · '.$item->variety->name.' · '.(
+            $item->type === 'plant'
+                ? ($item->age_from === $item->age_to ? "{$item->age_from} year plant" : "{$item->age_from}-{$item->age_to} years plant")
+                : 'Budwood stick'
+        );
     }
 
     public function updateStatus(UpdateBookingStatusRequest $request, Booking $booking): BookingResource

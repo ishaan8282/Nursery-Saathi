@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\UpdateNurseryVarietyRequest;
 use App\Http\Requests\Admin\UpdateVarietyRequest;
 use App\Http\Requests\Catalog\ListVarietiesRequest;
 use App\Http\Requests\Catalog\StoreVarietyRequest;
 use App\Http\Resources\VarietyResource;
+use App\Models\NurseryVariety;
 use App\Models\Variety;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -31,7 +34,13 @@ class VarietyController extends Controller
         $query = Variety::query()->orderBy('fruit_type')->orderBy('name')->orderBy('id');
 
         if ($request->user()->isManager()) {
-            $query->where('is_active', true);
+            $nurseryId = $request->user()->nursery_id;
+            $query->where('varieties.is_active', true);
+            $query->leftJoin('nursery_varieties as nursery_settings', function (JoinClause $join) use ($nurseryId): void {
+                $join->on('nursery_settings.variety_id', '=', 'varieties.id')
+                    ->where('nursery_settings.nursery_id', $nurseryId);
+            })->select('varieties.*')
+                ->addSelect('nursery_settings.is_active as nursery_is_active');
         } elseif (array_key_exists('is_active', $filters)) {
             $query->where('is_active', $filters['is_active']);
         }
@@ -68,5 +77,25 @@ class VarietyController extends Controller
         $variety->update($request->validated());
 
         return new VarietyResource($variety);
+    }
+
+    public function updateForManager(UpdateNurseryVarietyRequest $request, Variety $variety): JsonResponse
+    {
+        abort_unless($request->user()->nursery_id !== null, 403, 'Is manager account ke saath nursery link nahi hai.');
+
+        $setting = NurseryVariety::query()->updateOrCreate(
+            [
+                'nursery_id' => $request->user()->nursery_id,
+                'variety_id' => $variety->id,
+            ],
+            ['is_active' => $request->validated('is_active')],
+        );
+
+        return response()->json([
+            'data' => [
+                'variety_id' => $variety->id,
+                'is_active' => $setting->is_active,
+            ],
+        ]);
     }
 }

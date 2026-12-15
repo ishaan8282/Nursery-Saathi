@@ -25,6 +25,9 @@ Route::middleware('web')->group(function (): void {
         Route::post('varieties', [VarietyController::class, 'store'])->name('api.varieties.store');
     });
 
+    Route::middleware(['auth:sanctum', 'role:manager'])->patch('my/varieties/{variety}', [VarietyController::class, 'updateForManager'])
+        ->name('api.manager.varieties.update');
+
     Route::prefix('admin')->middleware(['auth:sanctum', 'role:super_admin'])->group(function (): void {
         Route::apiResource('nurseries', NurseryController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::get('nurseries/{nursery}/varieties', [NurseryVarietyController::class, 'index'])->name('api.admin.nurseries.varieties.index');
@@ -39,6 +42,9 @@ Route::middleware('web')->group(function (): void {
     Route::apiResource('items', NurseryItemController::class)
         ->only(['index', 'store', 'update', 'destroy'])
         ->middleware(['auth:sanctum', 'role:manager']);
+    Route::post('items/{item}/image', [NurseryItemController::class, 'updateImage'])
+        ->middleware(['auth:sanctum', 'role:manager'])
+        ->name('api.items.image.update');
 
     Route::middleware(['auth:sanctum', 'role:manager'])->group(function (): void {
         Route::apiResource('customers', CustomerController::class)->only(['index', 'store', 'show']);
