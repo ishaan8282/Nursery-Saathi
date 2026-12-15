@@ -24,7 +24,7 @@ return new class extends Migration
 
         DB::table('nursery_items')
             ->select('nursery_id', 'variety_id')
-            ->selectRaw('MAX(is_active) as is_active')
+            ->selectRaw('COUNT(CASE WHEN is_active THEN 1 END) > 0 as is_active')
             ->whereNull('deleted_at')
             ->groupBy('nursery_id', 'variety_id')
             ->orderBy('nursery_id')
