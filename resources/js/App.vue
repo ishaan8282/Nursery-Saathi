@@ -57,6 +57,7 @@ const itemLoading = ref(false);
 const showVarietyForm = ref(false);
 const editingItemId = ref<number | null>(null);
 const formError = ref('');
+const logoutError = ref('');
 const itemError = ref('');
 const varietyError = ref('');
 const inventoryFilter = ref<'all' | 'plant' | 'budwood'>('all');
@@ -106,11 +107,15 @@ function csrfToken(): string {
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers(options.headers);
     headers.set('Accept', 'application/json');
+    const method = (options.method ?? 'GET').toUpperCase();
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+        const token = csrfToken();
+        if (token) headers.set('X-XSRF-TOKEN', token);
+    }
 
     if (options.body) {
         headers.set('Content-Type', 'application/json');
-        const token = csrfToken();
-        if (token) headers.set('X-XSRF-TOKEN', token);
     }
 
     const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
@@ -337,12 +342,16 @@ async function deleteItem(item: NurseryItem): Promise<void> {
 }
 
 async function logout(): Promise<void> {
+    logoutError.value = '';
+
     try {
         await request('/api/logout', { method: 'POST' });
-    } finally {
         user.value = null;
         items.value = [];
         varieties.value = [];
+        window.location.replace('/login');
+    } catch (error) {
+        logoutError.value = error instanceof Error ? error.message : 'Sign out nahi ho paya. Dobara try karein.';
     }
 }
 
@@ -352,6 +361,9 @@ onMounted(() => {
 </script>
 
 <template>
+    <div v-if="logoutError" class="fixed inset-x-4 top-4 z-50 mx-auto max-w-lg rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900 shadow-lg" role="alert">
+        {{ logoutError }}
+    </div>
     <PublicNurseryPage v-if="isPublicNurseryPage" :slug="publicNurserySlug" />
     <ManagerWorkspace v-else-if="user?.role === 'manager'" :user="user" @logout="logout" />
     <main v-else class="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 pb-10 pt-5 sm:px-6 lg:px-8">

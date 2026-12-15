@@ -101,11 +101,15 @@ function csrfToken(): string {
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers(options.headers);
     headers.set('Accept', 'application/json');
+    const method = (options.method ?? 'GET').toUpperCase();
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+        const token = csrfToken();
+        if (token) headers.set('X-XSRF-TOKEN', token);
+    }
 
     if (options.body) {
         headers.set('Content-Type', 'application/json');
-        const token = csrfToken();
-        if (token) headers.set('X-XSRF-TOKEN', token);
     }
 
     const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });

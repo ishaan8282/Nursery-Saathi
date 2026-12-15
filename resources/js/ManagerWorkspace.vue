@@ -127,11 +127,16 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
         const headers = new Headers(options.headers);
         headers.set('Accept', 'application/json');
+        const method = (options.method ?? 'GET').toUpperCase();
+
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+            const token = csrfToken();
+            if (token) headers.set('X-XSRF-TOKEN', token);
+        }
+
         if (options.body) {
             const isMultipart = options.body instanceof FormData;
             if (!isMultipart) headers.set('Content-Type', 'application/json');
-            const token = csrfToken();
-            if (token) headers.set('X-XSRF-TOKEN', token);
         }
         const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
         const payload = response.status === 204 ? null : await response.json().catch(() => null);
