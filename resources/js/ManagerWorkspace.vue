@@ -44,6 +44,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         { value: 5, label: 'May' }, { value: 6, label: 'Jun' }, { value: 7, label: 'Jul' }, { value: 8, label: 'Aug' },
         { value: 9, label: 'Sep' }, { value: 10, label: 'Oct' }, { value: 11, label: 'Nov' }, { value: 12, label: 'Dec' },
     ];
+    const varietyStatusOptions: { value: 'all' | 'enabled' | 'disabled'; label: string }[] = [
+        { value: 'all', label: 'All' },
+        { value: 'enabled', label: 'Enabled' },
+        { value: 'disabled', label: 'Disabled' },
+    ];
     const loading = ref(false);
     const saving = ref(false);
     const stockFormOpen = ref(false);
@@ -59,6 +64,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     const itemTypeFilter = ref<'all' | 'plant' | 'budwood'>('all');
     const itemSearch = ref('');
     const varietySearch = ref('');
+    const varietyFruitFilter = ref('all');
+    const varietyStatusFilter = ref<'all' | 'enabled' | 'disabled'>('all');
+    const varietyListLoading = ref(false);
     const showVarietyForm = ref(false);
     const varietyPage = ref(1);
     const varietyLastPage = ref(1);
@@ -82,6 +90,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     const customerFormOpen = ref(false);
     const customerForm = reactive({ name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
     const customerDetail = ref<Customer & { bookings?: Booking[] } | null>(null);
+    const customerDetailLoading = ref(false);
+    const customerDetailError = ref('');
     const bookingItems = ref<Item[]>([]);
     const bookingCustomerSearch = ref('');
     const customerMatches = ref<Customer[]>([]);
@@ -105,6 +115,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestLoad = 0;
     let sectionLoadId = 0;
+    let customerDetailRequestId = 0;
+    let varietyRequestId = 0;
 
     const bookingEstimate = computed(() => bookingLines.value.reduce((total, line) => {
         const item = bookingItems.value.find((entry) => entry.id === line.nursery_item_id);
@@ -117,6 +129,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             && Number.isInteger(line.quantity)
             && line.quantity > 0
             && bookingLineWarning(index) === ''));
+    const hasActiveVarietyFilters = computed(() => varietySearch.value.trim() !== ''
+        || varietyFruitFilter.value !== 'all'
+        || varietyStatusFilter.value !== 'all');
     const reportExportUrl = computed(() => `/api/reports/sales/export?from=${encodeURIComponent(reportFrom.value)}&to=${encodeURIComponent(reportTo.value)}`);
 
     function csrfToken(): string {
@@ -194,15 +209,32 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         if (forEditing) removeItemImage.value = false;
     }
 
-    async function loadVarieties(page = 1, perPage = 30): Promise<void> {
+    async function loadVarieties(page = 1, perPage = 30, applyFilters = true): Promise<void> {
+        const requestId = ++varietyRequestId;
         const query = new URLSearchParams({ page: String(page), per_page: String(perPage) });
-        if (varietySearch.value.trim()) query.set('search', varietySearch.value.trim());
-        const result = await request<Page<Variety>>(`/api/varieties?${query.toString()}`);
-        varieties.value = result.data;
-        varietyPage.value = result.meta.current_page;
-        varietyLastPage.value = result.meta.last_page;
-        varietyTotal.value = result.meta.total;
-        if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
+        if (applyFilters && varietySearch.value.trim()) query.set('search', varietySearch.value.trim());
+        if (applyFilters && varietyFruitFilter.value !== 'all') query.set('fruit_type', varietyFruitFilter.value);
+        if (applyFilters && varietyStatusFilter.value !== 'all') query.set('nursery_status', varietyStatusFilter.value);
+
+        if (applyFilters && section.value === 'varieties') {
+            varietyListLoading.value = true;
+            errorMessage.value = '';
+        }
+
+        try {
+            const result = await request<Page<Variety>>(`/api/varieties?${query.toString()}`);
+            if (requestId !== varietyRequestId) return;
+
+            varieties.value = result.data;
+            varietyPage.value = result.meta.current_page;
+            varietyLastPage.value = result.meta.last_page;
+            varietyTotal.value = result.meta.total;
+            if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
+        } catch (error) {
+            if (requestId === varietyRequestId) errorMessage.value = error instanceof Error ? error.message : 'Varieties load nahi hui.';
+        } finally {
+            if (requestId === varietyRequestId) varietyListLoading.value = false;
+        }
     }
 
     async function loadFruitTypes(): Promise<void> {
@@ -236,7 +268,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     }
 
     async function loadStockPage(): Promise<void> {
-        await Promise.all([loadItems(), loadVarieties(1, 100)]);
+        await Promise.all([loadItems(), loadVarieties(1, 100, false)]);
     }
 
     function searchItems(): void {
@@ -253,6 +285,23 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     function searchVarietyList(): void {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => { void loadVarieties(1); }, 300);
+    }
+
+    function filterVarietiesByFruit(): void {
+        void loadVarieties(1);
+    }
+
+    function filterVarietiesByStatus(status: 'all' | 'enabled' | 'disabled'): void {
+        varietyStatusFilter.value = status;
+        void loadVarieties(1);
+    }
+
+    function clearVarietyFilters(): void {
+        clearTimeout(searchTimer);
+        varietySearch.value = '';
+        varietyFruitFilter.value = 'all';
+        varietyStatusFilter.value = 'all';
+        void loadVarieties(1);
     }
 
     function searchBookingList(): void {
@@ -378,7 +427,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 body: JSON.stringify({ is_active: nextActive }),
             });
             showSuccess(`${variety.name} ${nextActive ? 'aapki nursery mein enabled' : 'aapki nursery mein disabled'} hai.`);
-            await loadVarieties(varietyPage.value);
+            await loadVarieties(1);
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Variety status update nahi hua.';
         } finally {
@@ -425,10 +474,32 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     }
 
     async function showCustomer(customer: Customer): Promise<void> {
+        const requestId = ++customerDetailRequestId;
+        customerDetail.value = { ...customer, bookings: [] };
+        customerDetailLoading.value = true;
+        customerDetailError.value = '';
+
         try {
             const result = await request<{ data: Customer & { bookings?: Booking[] } }>(`/api/customers/${customer.id}`);
-            customerDetail.value = result.data;
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer details load nahi hue.'; }
+            if (requestId === customerDetailRequestId) customerDetail.value = result.data;
+        } catch (error) {
+            if (requestId === customerDetailRequestId) {
+                customerDetailError.value = error instanceof Error ? error.message : 'Customer details load nahi hue.';
+            }
+        } finally {
+            if (requestId === customerDetailRequestId) customerDetailLoading.value = false;
+        }
+    }
+
+    function closeCustomerHistory(): void {
+        customerDetailRequestId++;
+        customerDetail.value = null;
+        customerDetailLoading.value = false;
+        customerDetailError.value = '';
+    }
+
+    function retryCustomerHistory(): void {
+        if (customerDetail.value) void showCustomer(customerDetail.value);
     }
 
     async function loadBookingChoices(): Promise<void> {
@@ -443,7 +514,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     function searchBookingCustomers(): void {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(async () => {
-            if (bookingCustomerSearch.value.trim().length < 3) { customerMatches.value = []; return; }
+            if (bookingCustomerSearch.value.trim().length < 2) { customerMatches.value = []; return; }
             try {
                 const query = new URLSearchParams({ search: bookingCustomerSearch.value.trim(), per_page: '10' });
                 const result = await request<Page<Customer>>(`/api/customers?${query.toString()}`);
@@ -588,7 +659,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         showVarietyForm.value = false;
         customerFormOpen.value = false;
         paymentBookingId.value = null;
-        customerDetail.value = null;
+        closeCustomerHistory();
         errorMessage.value = '';
         window.scrollTo(0, 0);
         void loadSectionData();
@@ -608,7 +679,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         showVarietyForm.value = false;
         customerFormOpen.value = false;
         paymentBookingId.value = null;
-        customerDetail.value = null;
+        closeCustomerHistory();
         errorMessage.value = '';
         void loadSectionData();
     }
@@ -990,31 +1061,73 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             :disabled="saving"
                             class="min-h-11 rounded-xl bg-emerald-800 px-4 font-bold text-white"
                         >{{ saving ? 'Saving…' : 'Save variety' }}</button></form>
-                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-                        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                            <p class="text-sm text-stone-600">{{ varietyTotal }} varieties available to owners</p><input
-                                v-model="varietySearch"
-                                type="search"
-                                placeholder="Search variety"
-                                class="min-h-11 rounded-xl border border-stone-300 px-3 text-sm sm:w-56"
-                                @input="searchVarietyList"
-                            >
+                    <section class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                        <div class="grid gap-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <p class="text-sm font-semibold text-stone-600">{{ varietyTotal }} matching varieties</p>
+                                <button
+                                    v-if="hasActiveVarietyFilters"
+                                    type="button"
+                                    class="min-h-10 rounded-lg px-3 text-sm font-bold text-emerald-900 underline underline-offset-2"
+                                    @click="clearVarietyFilters"
+                                >Clear filters</button>
+                            </div>
+                            <label class="grid gap-1.5 text-xs font-bold">Search variety or fruit
+                                <input
+                                    v-model="varietySearch"
+                                    type="search"
+                                    placeholder="e.g. Fuji, Fuyu, apple"
+                                    class="min-h-12 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                    @input="searchVarietyList"
+                                >
+                            </label>
+                            <div class="grid gap-3 sm:grid-cols-2">
+                                <label class="grid gap-1.5 text-xs font-bold">Fruit type
+                                    <select
+                                        v-model="varietyFruitFilter"
+                                        class="min-h-12 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
+                                        @change="filterVarietiesByFruit"
+                                    >
+                                        <option value="all">All fruit types</option>
+                                        <option v-for="fruitType in fruitTypes" :key="fruitType" :value="fruitType" class="capitalize">{{ fruitType }}</option>
+                                    </select>
+                                </label>
+                                <fieldset class="grid gap-1.5">
+                                    <legend class="text-xs font-bold">Availability in your nursery</legend>
+                                    <div class="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1">
+                                        <button
+                                            v-for="filter in varietyStatusOptions"
+                                            :key="filter.value"
+                                            type="button"
+                                            :aria-pressed="varietyStatusFilter === filter.value"
+                                            class="min-h-10 rounded-lg px-2 text-xs font-bold transition"
+                                            :class="varietyStatusFilter === filter.value ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-600 hover:bg-white/70'"
+                                            @click="filterVarietiesByStatus(filter.value)"
+                                        >{{ filter.label }}</button>
+                                    </div>
+                                </fieldset>
+                            </div>
                         </div>
-                        <div
-                            v-if="loading"
-                            class="py-8 text-center text-stone-600"
-                        >Varieties load ho rahi hain…</div>
-                        <ul
-                            v-else
-                            class="grid gap-2 sm:hidden"
-                        >
+                        <div v-if="varietyListLoading" class="py-8 text-center text-stone-600" role="status">
+                            Varieties load ho rahi hain…
+                        </div>
+                        <div v-else-if="varieties.length === 0" class="grid justify-items-center gap-3 rounded-2xl bg-stone-50 px-4 py-8 text-center">
+                            <p class="text-sm text-stone-600">Is search ya filter mein koi variety nahi mili.</p>
+                            <button
+                                v-if="hasActiveVarietyFilters"
+                                type="button"
+                                class="min-h-10 rounded-lg border border-stone-300 px-4 text-sm font-bold"
+                                @click="clearVarietyFilters"
+                            >Clear filters</button>
+                        </div>
+                        <ul v-else class="grid gap-2 sm:hidden">
                             <li
                                 v-for="variety in varieties"
                                 :key="variety.id"
                                 class="flex items-center justify-between gap-3 rounded-xl border border-stone-100 p-3"
                             ><div class="grid gap-2"><span><b>{{ variety.name }}</b><span class="ml-1 text-xs capitalize text-stone-600">· {{ variety.fruit_type }}</span></span><span class="w-fit rounded-full px-2.5 py-1 text-xs font-bold" :class="variety.nursery_is_active === false ? 'bg-stone-100 text-stone-700' : 'bg-emerald-100 text-emerald-900'">{{ variety.nursery_is_active === false ? 'Disabled in your nursery' : 'Enabled in your nursery' }}</span><button type="button" :disabled="saving" class="min-h-10 rounded-lg border px-3 text-xs font-bold disabled:opacity-50" :class="variety.nursery_is_active === false ? 'border-emerald-300 text-emerald-800' : 'border-amber-300 text-amber-900'" @click="setVarietyActive(variety)">{{ variety.nursery_is_active === false ? 'Enable variety' : 'Disable variety' }}</button></div></li>
                         </ul>
-                        <div class="hidden overflow-x-auto sm:block">
+                        <div v-if="!varietyListLoading && varieties.length > 0" class="hidden overflow-x-auto sm:block">
                             <table class="w-full min-w-[600px] text-left text-sm">
                                 <thead>
                                     <tr class="border-b text-xs uppercase text-stone-500">
@@ -1039,7 +1152,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </table>
                         </div>
                         <nav
-                            v-if="varietyLastPage > 1"
+                            v-if="!varietyListLoading && varietyLastPage > 1"
                             class="flex justify-between border-t pt-3"
                         ><span class="text-xs text-stone-600">Page {{ varietyPage }} of {{ varietyLastPage }}</span>
                             <div class="flex gap-2"><button
@@ -1109,7 +1222,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm"><input
                             v-model="customerSearch"
                             type="search"
-                            placeholder="Search name or phone"
+                            placeholder="Search name (any case) or phone"
                             class="min-h-12 rounded-xl border px-4"
                             @input="searchCustomers"
                         >
@@ -1184,35 +1297,6 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 >Next</button></div>
                         </nav>
                     </section>
-                    <section
-                        v-if="customerDetail"
-                        class="grid gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"
-                    >
-                        <div class="flex justify-between">
-                            <div>
-                                <h2 class="font-bold">{{ customerDetail.name }} · Booking history</h2>
-                                <p class="text-sm text-stone-600">{{ customerDetail.phone }}</p>
-                            </div><button
-                                type="button"
-                                aria-label="Close"
-                                @click="customerDetail = null"
-                            >×</button>
-                        </div>
-                        <p
-                            v-if="!customerDetail.bookings?.length"
-                            class="text-sm text-stone-600"
-                        >Abhi booking history nahi hai.</p>
-                        <ul
-                            v-else
-                            class="grid gap-2"
-                        >
-                            <li
-                                v-for="booking in customerDetail.bookings"
-                                :key="booking.id"
-                                class="rounded-xl bg-white p-3 text-sm"
-                            ><b>Booking #{{ booking.id }}</b> · {{ booking.booking_date }} · {{ booking.status }} · ₹{{ formatInr(booking.total) }} due ₹{{ formatInr(booking.due) }}</li>
-                        </ul>
-                    </section>
                 </section>
 
                 <section
@@ -1235,7 +1319,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         <label class="grid gap-1 text-xs font-bold">Find customer by phone or name<input
                                 v-model="bookingCustomerSearch"
                                 type="search"
-                                placeholder="Phone number search"
+                                placeholder="Name ke 2+ letters ya phone digits"
                                 class="min-h-12 rounded-xl border bg-white px-4 text-base font-normal"
                                 @input="searchBookingCustomers"
                             ></label>
@@ -1650,6 +1734,71 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     </template>
                 </section>
             </main>
+        </div>
+
+        <div
+            v-if="customerDetail"
+            class="fixed inset-0 z-50 grid place-items-end bg-stone-950/50 p-0 backdrop-blur-[2px] sm:place-items-center sm:p-4"
+            @click.self="closeCustomerHistory"
+            @keydown.esc.window="closeCustomerHistory"
+        >
+            <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="customer-history-title"
+                class="grid max-h-[88vh] w-full max-w-xl gap-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl"
+            >
+                <header class="flex items-start justify-between gap-4 border-b border-stone-200 pb-3">
+                    <div>
+                        <h2 id="customer-history-title" class="text-xl font-extrabold">{{ customerDetail.name }} · Booking history</h2>
+                        <p class="mt-1 text-sm text-stone-600">{{ customerDetail.phone }}</p>
+                    </div>
+                    <button
+                        type="button"
+                        aria-label="Close booking history"
+                        class="grid size-11 shrink-0 place-items-center rounded-full border border-stone-300 text-2xl leading-none text-stone-700"
+                        @click="closeCustomerHistory"
+                    >×</button>
+                </header>
+
+                <div v-if="customerDetailLoading" class="py-8 text-center text-sm text-stone-600" role="status">
+                    Booking history load ho rahi hai…
+                </div>
+                <div v-else-if="customerDetailError" class="grid gap-3 rounded-xl bg-red-50 p-4 text-sm text-red-900" role="alert">
+                    <p>{{ customerDetailError }}</p>
+                    <button
+                        type="button"
+                        class="min-h-11 justify-self-start rounded-lg border border-red-300 px-4 font-bold"
+                        @click="retryCustomerHistory"
+                    >Dobara try karein</button>
+                </div>
+                <p
+                    v-else-if="!customerDetail.bookings?.length"
+                    class="rounded-xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-600"
+                >Abhi is customer ki booking history nahi hai.</p>
+                <ul v-else class="grid gap-3">
+                    <li
+                        v-for="booking in customerDetail.bookings"
+                        :key="booking.id"
+                        class="grid gap-3 rounded-2xl border border-stone-200 p-4"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <b>Booking #{{ booking.id }} · {{ booking.booking_date }}</b>
+                            <span class="rounded-full bg-stone-100 px-3 py-1 text-xs font-bold capitalize">{{ booking.status }}</span>
+                        </div>
+                        <ul v-if="booking.lines?.length" class="grid gap-1 text-sm text-stone-600">
+                            <li v-for="line in booking.lines" :key="line.id">
+                                {{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }}
+                            </li>
+                        </ul>
+                        <div class="grid grid-cols-3 gap-2 text-xs">
+                            <p class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b></p>
+                            <p class="rounded-lg bg-emerald-50 p-2">Paid<b class="mt-1 block">₹{{ formatInr(booking.paid) }}</b></p>
+                            <p class="rounded-lg bg-amber-50 p-2">Due<b class="mt-1 block">₹{{ formatInr(booking.due) }}</b></p>
+                        </div>
+                    </li>
+                </ul>
+            </section>
         </div>
 
         <div

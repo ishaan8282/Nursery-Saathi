@@ -36,6 +36,7 @@ class ListVarietiesRequest extends FormRequest
         return [
             'search' => ['sometimes', 'nullable', 'string', 'max:150'],
             'fruit_type' => ['sometimes', 'string', 'max:80'],
+            'nursery_status' => ['sometimes', 'string', 'in:enabled,disabled'],
             'is_active' => ['sometimes', 'boolean'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];

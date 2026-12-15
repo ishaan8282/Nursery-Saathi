@@ -20,10 +20,13 @@ class CustomerController extends Controller
         $query = Customer::query()->withCount('bookings')->orderBy('name')->orderBy('id');
 
         if (! empty($filters['search'])) {
-            $search = $filters['search'];
-            $query->where(fn (Builder $customers): Builder => $customers
-                ->where('name', 'like', '%'.$search.'%')
-                ->orWhere('phone', 'like', '%'.$search.'%'));
+            $search = trim($filters['search']);
+
+            if ($search !== '') {
+                $query->where(fn (Builder $customers): Builder => $customers
+                    ->whereRaw('LOWER(name) LIKE LOWER(?)', ['%'.$search.'%'])
+                    ->orWhere('phone', 'like', '%'.$search.'%'));
+            }
         }
 
         return CustomerResource::collection($query->paginate($filters['per_page'] ?? 20));

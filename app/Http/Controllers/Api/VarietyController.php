@@ -41,19 +41,30 @@ class VarietyController extends Controller
                     ->where('nursery_settings.nursery_id', $nurseryId);
             })->select('varieties.*')
                 ->addSelect('nursery_settings.is_active as nursery_is_active');
+
+            if (($filters['nursery_status'] ?? null) === 'enabled') {
+                $query->where(fn (Builder $varieties): Builder => $varieties
+                    ->whereNull('nursery_settings.is_active')
+                    ->orWhere('nursery_settings.is_active', true));
+            } elseif (($filters['nursery_status'] ?? null) === 'disabled') {
+                $query->where('nursery_settings.is_active', false);
+            }
         } elseif (array_key_exists('is_active', $filters)) {
             $query->where('is_active', $filters['is_active']);
         }
 
         if (! empty($filters['fruit_type'])) {
-            $query->where('fruit_type', $filters['fruit_type']);
+            $query->whereRaw('LOWER(varieties.fruit_type) = LOWER(?)', [$filters['fruit_type']]);
         }
 
         if (! empty($filters['search'])) {
-            $search = $filters['search'];
-            $query->where(fn (Builder $builder) => $builder
-                ->where('name', 'like', '%'.$search.'%')
-                ->orWhere('fruit_type', 'like', '%'.$search.'%'));
+            $search = trim($filters['search']);
+
+            if ($search !== '') {
+                $query->where(fn (Builder $varieties): Builder => $varieties
+                    ->whereRaw('LOWER(varieties.name) LIKE LOWER(?)', ['%'.$search.'%'])
+                    ->orWhereRaw('LOWER(varieties.fruit_type) LIKE LOWER(?)', ['%'.$search.'%']));
+            }
         }
 
         return VarietyResource::collection($query->paginate($filters['per_page'] ?? 30));
