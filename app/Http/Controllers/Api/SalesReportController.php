@@ -55,10 +55,15 @@ class SalesReportController extends Controller
 
         $monthlyBookings = Booking::query()
             ->whereBetween('booking_date', $bookingDateRange)
-            ->selectRaw("DATE_FORMAT(booking_date, '%Y-%m') as month, COUNT(*) as bookings_count")
-            ->groupBy('month')
-            ->orderBy('month')
-            ->get();
+            ->selectRaw('EXTRACT(YEAR FROM booking_date) as booking_year, EXTRACT(MONTH FROM booking_date) as booking_month, COUNT(*) as bookings_count')
+            ->groupByRaw('EXTRACT(YEAR FROM booking_date), EXTRACT(MONTH FROM booking_date)')
+            ->orderBy('booking_year')
+            ->orderBy('booking_month')
+            ->get()
+            ->map(fn (object $monthlyBooking): array => [
+                'month' => sprintf('%04d-%02d', (int) $monthlyBooking->booking_year, (int) $monthlyBooking->booking_month),
+                'bookings_count' => (int) $monthlyBooking->bookings_count,
+            ]);
 
         $lowStockItems = NurseryItem::query()
             ->with('variety:id,fruit_type,name,is_active')
