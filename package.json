@@ -20,6 +20,8 @@
         "@laravel/multiplex": "^0.4.1"
     },
     "dependencies": {
+        "@neon/config": "^1.14.22",
+        "@neon/env": "^2.1.25",
         "@vitejs/plugin-vue": "^6.1.1",
         "vue": "^3.5.47"
     }
