@@ -5,4 +5,15 @@
 
 @theme {
     --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --animate-carousel-progress: carousel-progress 3s linear forwards;
+
+    @keyframes carousel-progress {
+        from {
+            transform: scaleX(0);
+        }
+
+        to {
+            transform: scaleX(1);
+        }
+    }
 }
