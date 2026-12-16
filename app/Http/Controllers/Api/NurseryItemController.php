@@ -182,17 +182,29 @@ class NurseryItemController extends Controller
         return new NurseryItemResource($item->load('variety'));
     }
 
-    public function destroy(NurseryItem $item): Response
+    public function destroy(NurseryItem $item, NurseryItemImageStorage $imageStorage): Response
     {
-        DB::transaction(function () use ($item): void {
+        [$oldImagePath, $oldImagePublicId] = DB::transaction(function () use ($item): array {
             $lockedItem = NurseryItem::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedItem->reserved_stock > 0) {
                 throw ValidationException::withMessages(['item' => 'Confirmed booking mein reserved item delete nahi ho sakta.']);
             }
 
+            $oldImagePath = $lockedItem->image_path;
+            $oldImagePublicId = $lockedItem->image_public_id;
+
+            $lockedItem->update([
+                'image_path' => null,
+                'image_public_id' => null,
+                'image_url' => null,
+            ]);
             $lockedItem->delete();
+
+            return [$oldImagePath, $oldImagePublicId];
         });
+
+        $imageStorage->delete($oldImagePublicId, $oldImagePath);
 
         return response()->noContent();
     }

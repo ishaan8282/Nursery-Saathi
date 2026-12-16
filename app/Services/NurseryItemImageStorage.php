@@ -38,6 +38,7 @@ class NurseryItemImageStorage
             'folder' => 'nursery-items/'.$nurseryId,
             'public_id' => $publicId,
             'timestamp' => $timestamp,
+            'transformation' => 'w_800,q_auto,f_auto',
         ];
         $fileContents = file_get_contents($file->getRealPath());
 
