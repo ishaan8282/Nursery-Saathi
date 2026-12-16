@@ -61,7 +61,6 @@
     ];
     const slidePosition = ref(1);
     const carouselTrack = ref<HTMLElement | null>(null);
-    const carouselPaused = ref(false);
     const touchStartX = ref<number | null>(null);
     let autoSlideTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -78,7 +77,7 @@
     function startAutoSlide(): void {
         stopAutoSlide();
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-        autoSlideTimer = setInterval(nextSlide, 3000);
+        autoSlideTimer = setInterval(nextSlide, 5000);
     }
 
     function stopAutoSlide(): void {
@@ -86,16 +85,6 @@
             clearInterval(autoSlideTimer);
             autoSlideTimer = undefined;
         }
-    }
-
-    function pauseCarousel(): void {
-        carouselPaused.value = true;
-        stopAutoSlide();
-    }
-
-    function resumeCarousel(): void {
-        carouselPaused.value = false;
-        startAutoSlide();
     }
 
     function nextSlide(): void {
@@ -384,27 +373,17 @@
                     role="region"
                     aria-roledescription="carousel"
                     aria-label="Nursery highlights"
-                    @mouseenter="pauseCarousel"
-                    @mouseleave="resumeCarousel"
-                    @focusin="pauseCarousel"
-                    @focusout="resumeCarousel"
+                    @mouseenter="stopAutoSlide"
+                    @mouseleave="startAutoSlide"
+                    @focusin="stopAutoSlide"
+                    @focusout="startAutoSlide"
                     @touchstart.passive="onSlideTouchStart"
                     @touchend.passive="onSlideTouchEnd"
                 >
-                    <div
-                        class="absolute inset-x-0 top-0 z-10 h-[3px] bg-white/15"
-                        aria-hidden="true"
-                    >
-                        <div
-                            :key="currentRealSlide"
-                            class="h-full origin-left bg-white/80 animate-carousel-progress"
-                            :class="carouselPaused ? '[animation-play-state:paused]' : ''"
-                        ></div>
-                    </div>
                     <div class="overflow-hidden">
                         <div
                             ref="carouselTrack"
-                            class="flex transition-transform duration-500 ease-out motion-reduce:transition-none"
+                            class="flex transition-transform duration-700 ease-in-out motion-reduce:transition-none"
                             :style="{ transform: `translateX(-${slidePosition * 100}%)` }"
                             @transitionend="onSlideTransitionEnd"
                         >
@@ -430,6 +409,10 @@
                                 </div>
                             </article>
                         </div>
+                        <div
+                            class="pointer-events-none absolute inset-x-0 top-0 z-10 h-10 bg-gradient-to-b from-emerald-950 to-transparent"
+                            aria-hidden="true"
+                        ></div>
                     </div>
                     <button
                         type="button"
