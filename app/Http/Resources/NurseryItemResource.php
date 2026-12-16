@@ -35,7 +35,7 @@ class NurseryItemResource extends JsonResource
             'reserved_stock' => $this->reserved_stock,
             'available_stock' => max(0, $this->stock - $this->reserved_stock),
             'available_months' => $this->available_months,
-            'image_url' => $this->image_path === null ? null : Storage::disk('public')->url($this->image_path),
+            'image_url' => $this->image_url ?? ($this->image_path === null ? null : Storage::disk('public')->url($this->image_path)),
             'is_active' => $this->is_active,
             'updated_at' => $this->updated_at?->toISOString(),
         ];

@@ -19,7 +19,7 @@ class PublicNurseryItemResource extends JsonResource
 
         return [
             'id' => $this->id,
-            'image_url' => $this->image_path === null ? null : Storage::disk('public')->url($this->image_path),
+            'image_url' => $this->image_url ?? ($this->image_path === null ? null : Storage::disk('public')->url($this->image_path)),
             'variety' => [
                 'fruit_type' => $this->variety->fruit_type,
                 'name' => $this->variety->name,

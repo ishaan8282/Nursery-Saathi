@@ -11,14 +11,13 @@ use App\Http\Resources\NurseryItemResource;
 use App\Models\NurseryItem;
 use App\Models\NurseryVariety;
 use App\Models\Scopes\NurseryScope;
+use App\Services\NurseryItemImageStorage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
-use RuntimeException;
 use Throwable;
 
 class NurseryItemController extends Controller
@@ -51,22 +50,18 @@ class NurseryItemController extends Controller
         return NurseryItemResource::collection($query->paginate($filters['per_page'] ?? 20));
     }
 
-    public function store(StoreNurseryItemRequest $request): JsonResponse
+    public function store(StoreNurseryItemRequest $request, NurseryItemImageStorage $imageStorage): JsonResponse
     {
         $data = $request->validated();
         $nurseryId = $request->user()->nursery_id;
-        $imagePath = null;
-
-        if ($request->hasFile('image')) {
-            $imagePath = $request->file('image')->storePublicly('nursery-items/'.$nurseryId, 'public');
-
-            if ($imagePath === false) {
-                throw new RuntimeException('Nursery item image could not be saved.');
-            }
-        }
+        $uploadedImage = $request->hasFile('image')
+            ? $imageStorage->upload($request->file('image'), $nurseryId)
+            : null;
+        $oldImagePath = null;
+        $oldImagePublicId = null;
 
         try {
-            [$item, $oldImagePath, $created] = DB::transaction(function () use ($data, $nurseryId, $imagePath): array {
+            [$item, $oldImagePath, $oldImagePublicId, $created] = DB::transaction(function () use ($data, $nurseryId, $uploadedImage, &$oldImagePath, &$oldImagePublicId): array {
                 $attributes = [
                     'nursery_id' => $nurseryId,
                     'variety_id' => $data['variety_id'],
@@ -77,7 +72,9 @@ class NurseryItemController extends Controller
                     'stock' => $data['stock'],
                     'pieces_per_bundle' => $data['pieces_per_bundle'] ?? null,
                     'available_months' => $data['available_months'] ?? null,
-                    'image_path' => $imagePath,
+                    'image_path' => $uploadedImage['image_path'] ?? null,
+                    'image_public_id' => $uploadedImage['image_public_id'] ?? null,
+                    'image_url' => $uploadedImage['image_url'] ?? null,
                     'is_active' => true,
                 ];
                 $variantKey = NurseryItem::variantKeyFor($data['type'], $data['age_from'] ?? null, $data['age_to'] ?? null);
@@ -95,67 +92,74 @@ class NurseryItemController extends Controller
 
                 if ($existingItem?->trashed()) {
                     $oldImagePath = $existingItem->image_path;
+                    $oldImagePublicId = $existingItem->image_public_id;
 
-                    if ($imagePath === null) {
+                    if ($uploadedImage === null) {
                         unset($attributes['image_path']);
+                        unset($attributes['image_public_id']);
+                        unset($attributes['image_url']);
                     }
 
                     $existingItem->restore();
                     $existingItem->update($attributes);
 
-                    return [$existingItem, $oldImagePath, false];
+                    return [$existingItem, $oldImagePath, $oldImagePublicId, false];
                 }
 
-                return [NurseryItem::create($attributes), null, true];
+                return [NurseryItem::create($attributes), null, null, true];
             });
         } catch (Throwable $exception) {
-            if ($imagePath !== null) {
-                Storage::disk('public')->delete($imagePath);
+            if ($uploadedImage !== null) {
+                $imageStorage->delete($uploadedImage['image_public_id'], $uploadedImage['image_path']);
             }
 
             throw $exception;
         }
 
-        if ($oldImagePath !== null && $oldImagePath !== $imagePath) {
-            Storage::disk('public')->delete($oldImagePath);
+        if ($oldImagePath !== null || $oldImagePublicId !== null) {
+            $imageStorage->delete($oldImagePublicId, $oldImagePath);
         }
 
         return (new NurseryItemResource($item->load('variety')))->response()->setStatusCode($created ? 201 : 200);
     }
 
-    public function updateImage(UpdateNurseryItemImageRequest $request, NurseryItem $item): NurseryItemResource
+    public function updateImage(UpdateNurseryItemImageRequest $request, NurseryItem $item, NurseryItemImageStorage $imageStorage): NurseryItemResource
     {
         $data = $request->validated();
-        $newImagePath = null;
-
-        if ($request->hasFile('image')) {
-            $newImagePath = $request->file('image')->storePublicly('nursery-items/'.$request->user()->nursery_id, 'public');
-
-            if ($newImagePath === false) {
-                throw new RuntimeException('Nursery item image could not be saved.');
-            }
-        }
+        $uploadedImage = $request->hasFile('image')
+            ? $imageStorage->upload($request->file('image'), (int) $request->user()->nursery_id)
+            : null;
+        $oldImagePath = null;
+        $oldImagePublicId = null;
 
         try {
-            [$item, $oldImagePath] = DB::transaction(function () use ($item, $data, $newImagePath): array {
+            [$item, $oldImagePath, $oldImagePublicId] = DB::transaction(function () use ($item, $data, $uploadedImage, &$oldImagePath, &$oldImagePublicId): array {
                 $lockedItem = NurseryItem::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
                 $oldImagePath = $lockedItem->image_path;
-                $lockedItem->image_path = ($data['remove_image'] ?? false) ? null : $newImagePath;
+                $oldImagePublicId = $lockedItem->image_public_id;
+
+                if ($data['remove_image'] ?? false) {
+                    $lockedItem->image_path = null;
+                    $lockedItem->image_public_id = null;
+                    $lockedItem->image_url = null;
+                } else {
+                    $lockedItem->image_path = $uploadedImage['image_path'];
+                    $lockedItem->image_public_id = $uploadedImage['image_public_id'];
+                    $lockedItem->image_url = $uploadedImage['image_url'];
+                }
                 $lockedItem->save();
 
-                return [$lockedItem, $oldImagePath];
+                return [$lockedItem, $oldImagePath, $oldImagePublicId];
             });
         } catch (Throwable $exception) {
-            if ($newImagePath !== null) {
-                Storage::disk('public')->delete($newImagePath);
+            if ($uploadedImage !== null) {
+                $imageStorage->delete($uploadedImage['image_public_id'], $uploadedImage['image_path']);
             }
 
             throw $exception;
         }
 
-        if ($oldImagePath !== null && $oldImagePath !== $newImagePath) {
-            Storage::disk('public')->delete($oldImagePath);
-        }
+        $imageStorage->delete($oldImagePublicId, $oldImagePath);
 
         return new NurseryItemResource($item->load('variety'));
     }

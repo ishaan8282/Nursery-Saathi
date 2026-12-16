@@ -27,6 +27,8 @@ class NurseryItem extends Model
         'pieces_per_bundle',
         'available_months',
         'image_path',
+        'image_public_id',
+        'image_url',
         'is_active',
     ];
 
