@@ -82,6 +82,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     const itemEditImagePreview = ref('');
     const itemEditImageInput = ref<HTMLInputElement | null>(null);
     const removeItemImage = ref(false);
+    const brokenImageIds = ref<Set<number>>(new Set());
+    const editPhotoBroken = ref(false);
     const customers = ref<Customer[]>([]);
     const customerTotal = ref(0);
     const customerPage = ref(1);
@@ -171,6 +173,14 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(value));
     }
 
+    function hasWorkingImage(item: Item): boolean {
+        return item.image_url !== null && !brokenImageIds.value.has(item.id);
+    }
+
+    function markImageBroken(itemId: number): void {
+        brokenImageIds.value = new Set([...brokenImageIds.value, itemId]);
+    }
+
     function bookingLineWarning(lineIndex: number): string {
         const line = bookingLines.value[lineIndex];
         const item = bookingItems.value.find((entry) => entry.id === line?.nursery_item_id);
@@ -207,6 +217,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
 
         preview.value = image ? URL.createObjectURL(image) : '';
         if (forEditing) removeItemImage.value = false;
+        if (forEditing) editPhotoBroken.value = false;
     }
 
     async function loadVarieties(page = 1, perPage = 30, applyFilters = true): Promise<void> {
@@ -256,6 +267,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             if (itemSearch.value.trim()) query.set('search', itemSearch.value.trim());
             const result = await request<Page<Item>>(`/api/items?${query.toString()}`);
             if (requestId !== latestLoad) return;
+            brokenImageIds.value = new Set();
             items.value = result.data;
             itemTotal.value = result.meta.total;
             itemPage.value = result.meta.current_page;
@@ -347,6 +359,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         Object.assign(itemEditForm, { price: Number(item.price), stock: item.stock, is_active: item.is_active, pieces_per_bundle: item.pieces_per_bundle, available_months: item.available_months ?? [] });
         itemEditImage.value = null;
         removeItemImage.value = false;
+        editPhotoBroken.value = false;
         if (itemEditImagePreview.value) URL.revokeObjectURL(itemEditImagePreview.value);
         itemEditImagePreview.value = '';
         if (itemEditImageInput.value) itemEditImageInput.value.value = '';
@@ -920,7 +933,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                     >
                                         <div class="flex justify-between gap-3">
                                             <div class="flex min-w-0 items-center gap-3">
-                                                <img v-if="item.image_url" :src="item.image_url" :alt="`${item.variety.name} photo`" class="size-12 shrink-0 rounded-lg object-cover">
+                                                <img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-12 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-12 shrink-0 place-items-center rounded-lg bg-emerald-50 text-xl" role="img" :aria-label="`${item.variety.name} photo load nahi hui`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span>
                                                 <div><p class="font-bold">{{ item.variety.name }}</p><p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div>
                                             </div><span
                                                 class="h-fit rounded-full px-2 py-1 text-xs font-bold"
@@ -975,7 +988,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                                 :key="item.id"
                                                 class="border-b last:border-0"
                                             >
-                                                <td class="px-3 py-4"><div class="flex items-center gap-3"><img v-if="item.image_url" :src="item.image_url" :alt="`${item.variety.name} photo`" class="size-10 rounded-lg object-cover"><div><b>{{ item.variety.name }}</b>
+                                                <td class="px-3 py-4"><div class="flex items-center gap-3"><img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-10 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-50" role="img" :aria-label="`${item.variety.name} photo load nahi hui`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><div><b>{{ item.variety.name }}</b>
                                                     <p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div></div>
                                                 </td>
                                                 <td class="px-3 py-4">₹{{ formatInr(item.price) }} / {{ item.unit }}</td>
@@ -1827,7 +1840,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 <p class="text-xs text-stone-600">Reserved stock is {{items.find((item) => item.id === editingItemId)?.reserved_stock ?? 0}}; physical stock cannot be lower.</p>
                 <section class="grid gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
                     <p class="text-xs font-bold">Public catalogue photo</p>
-                    <img v-if="itemEditImagePreview || (items.find((item) => item.id === editingItemId)?.image_url && !removeItemImage)" :src="itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url || ''" alt="Current item photo" class="aspect-[4/3] w-full rounded-xl object-cover">
+                    <img v-if="(itemEditImagePreview || (items.find((item) => item.id === editingItemId)?.image_url && !removeItemImage)) && !editPhotoBroken" :src="itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url || ''" alt="Current item photo" class="aspect-[4/3] w-full rounded-xl object-cover" @error="editPhotoBroken = true">
+                    <div v-else-if="editPhotoBroken && (itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url)" class="grid aspect-[4/3] w-full place-content-center justify-items-center gap-2 rounded-xl bg-emerald-50 text-emerald-900 sm:max-w-xs" role="img" aria-label="Current item photo load nahi hui"><span class="text-5xl" aria-hidden="true">{{ items.find((item) => item.id === editingItemId)?.type === 'budwood' ? '🪴' : '🌱' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Photo load nahi hui</span></div>
                     <label class="grid gap-1 text-xs font-semibold">{{ itemEditImage || items.find((item) => item.id === editingItemId)?.image_url ? 'Replace photo' : 'Add photo' }}
                         <input ref="itemEditImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="min-h-11 rounded-lg border border-stone-300 bg-white p-2 text-sm font-normal" @change="setItemImage($event, true)">
                     </label>

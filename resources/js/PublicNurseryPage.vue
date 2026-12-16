@@ -43,6 +43,7 @@ const selectedFruit = ref('all');
 const searchText = ref('');
 const loading = ref(true);
 const errorMessage = ref('');
+const brokenImageIds = ref<Set<number>>(new Set());
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let latestRequest = 0;
 
@@ -53,6 +54,14 @@ const activeTypeCount = computed(() => typeCounts.value[selectedType.value]);
 
 function formatInr(amount: string): string {
     return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(amount));
+}
+
+function hasWorkingImage(item: PublicItem): boolean {
+    return item.image_url !== null && !brokenImageIds.value.has(item.id);
+}
+
+function markImageBroken(item: PublicItem): void {
+    brokenImageIds.value = new Set([...brokenImageIds.value, item.id]);
 }
 
 async function loadPage(page = 1): Promise<void> {
@@ -83,6 +92,7 @@ async function loadPage(page = 1): Promise<void> {
 
         if (requestId !== latestRequest) return;
 
+        brokenImageIds.value = new Set();
         nursery.value = result.data.nursery;
         items.value = result.data.items;
         typeCounts.value = result.data.filters.type_counts;
@@ -174,7 +184,7 @@ onMounted(() => loadPage());
             <section v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Available nursery items">
                 <article v-for="item in items" :key="item.id" class="group grid content-start overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                     <div class="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-lime-50 via-emerald-50 to-amber-50">
-                        <img v-if="item.image_url" :src="item.image_url" :alt="`${item.variety.name} ${selectedType === 'plant' ? 'plant' : 'budwood'}`" class="size-full object-cover transition duration-300 group-hover:scale-[1.02]" loading="lazy" decoding="async">
+                        <img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} ${selectedType === 'plant' ? 'plant' : 'budwood'}`" class="size-full object-cover transition duration-300 group-hover:scale-[1.02]" loading="lazy" decoding="async" @error="markImageBroken(item)">
                         <div v-else class="grid size-full place-content-center justify-items-center gap-2 text-emerald-900" role="img" :aria-label="`Photo for ${item.variety.name} coming soon`"><span class="text-6xl" aria-hidden="true">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Nursery photo coming soon</span></div>
                         <span class="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1.5 text-xs font-bold capitalize text-emerald-950 shadow-sm">{{ item.variety.fruit_type }}</span>
                     </div>
