@@ -54,7 +54,7 @@ class PublicNurseryController extends Controller
         $itemsQuery = (clone $availableItems)
             ->when(! empty($filters['type']), fn (Builder $query): Builder => $query->where('nursery_items.type', $filters['type']))
             ->when(! empty($filters['fruit_type']), fn (Builder $query): Builder => $query->whereHas('variety', fn (Builder $varieties): Builder => $varieties->where('varieties.fruit_type', $filters['fruit_type'])))
-            ->when(! empty($filters['search']), fn (Builder $query): Builder => $query->whereHas('variety', fn (Builder $varieties): Builder => $varieties->where('varieties.name', 'like', '%'.$filters['search'].'%')))
+            ->when(! empty($filters['search']), fn (Builder $query): Builder => $query->whereHas('variety', fn (Builder $varieties): Builder => $varieties->whereRaw('LOWER(varieties.name) LIKE LOWER(?)', ['%'.$filters['search'].'%'])))
             ->orderBy('nursery_items.type')
             ->orderBy('nursery_items.variety_id')
             ->orderBy('nursery_items.age_from')

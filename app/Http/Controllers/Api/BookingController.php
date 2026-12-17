@@ -37,8 +37,8 @@ class BookingController extends Controller
         if (! empty($filters['search'])) {
             $search = $filters['search'];
             $query->whereHas('customer', fn (Builder $customers): Builder => $customers
-                ->where('name', 'like', '%'.$search.'%')
-                ->orWhere('phone', 'like', '%'.$search.'%'));
+                ->whereRaw('LOWER(name) LIKE LOWER(?)', ['%'.$search.'%'])
+                ->orWhereRaw('LOWER(phone) LIKE LOWER(?)', ['%'.$search.'%']));
         }
 
         return BookingResource::collection($query->paginate($filters['per_page'] ?? 20));

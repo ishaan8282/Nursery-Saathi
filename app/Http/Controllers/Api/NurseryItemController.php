@@ -44,7 +44,7 @@ class NurseryItemController extends Controller
 
         if (! empty($filters['search'])) {
             $search = $filters['search'];
-            $query->whereHas('variety', fn (Builder $varieties) => $varieties->where('name', 'like', '%'.$search.'%'));
+            $query->whereHas('variety', fn (Builder $varieties) => $varieties->whereRaw('LOWER(name) LIKE LOWER(?)', ['%'.$search.'%']));
         }
 
         return NurseryItemResource::collection($query->paginate($filters['per_page'] ?? 20));

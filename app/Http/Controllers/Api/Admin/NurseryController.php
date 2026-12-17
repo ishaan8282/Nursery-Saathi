@@ -22,9 +22,10 @@ class NurseryController extends Controller
         $query = Nursery::query()->withCount('managers')->orderBy('name')->orderBy('id');
 
         if (! empty($filters['search'])) {
-            $query->where(function ($query) use ($filters): void {
-                $query->where('name', 'like', '%'.$filters['search'].'%')
-                    ->orWhere('slug', 'like', '%'.$filters['search'].'%');
+            $search = $filters['search'];
+            $query->where(function ($query) use ($search): void {
+                $query->whereRaw('LOWER(name) LIKE LOWER(?)', ['%'.$search.'%'])
+                    ->orWhereRaw('LOWER(slug) LIKE LOWER(?)', ['%'.$search.'%']);
             });
         }
 
