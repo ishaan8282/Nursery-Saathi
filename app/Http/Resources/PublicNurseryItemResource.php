@@ -30,6 +30,7 @@ class PublicNurseryItemResource extends JsonResource
                 : null,
             'unit' => $this->type === 'plant' ? 'plant' : 'stick',
             'price' => $this->price,
+            'available_stock' => $this->availableStock(),
             'pieces_per_bundle' => $this->pieces_per_bundle,
             'bundle_price' => $this->pieces_per_bundle === null
                 ? null

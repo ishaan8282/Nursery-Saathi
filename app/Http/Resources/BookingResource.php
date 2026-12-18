@@ -18,11 +18,18 @@ class BookingResource extends JsonResource
 
         return [
             'id' => $this->id,
+            'order_number' => $this->order_number,
             'booking_date' => $this->booking_date?->toDateString(),
             'expected_delivery_date' => $this->expected_delivery_date?->toDateString(),
             'delivered_at' => $this->delivered_at?->toISOString(),
             'requirement_notes' => $this->requirement_notes,
             'status' => $this->status,
+            'source' => $this->source ?? 'manual',
+            'fulfillment_type' => $this->fulfillment_type,
+            'delivery_fee' => $this->delivery_fee ?? '0.00',
+            'shipping_address' => $this->shipping_address,
+            'payment_method' => $this->payment_method,
+            'payment_status' => $this->payment_status ?? 'unpaid',
             'total' => $this->total,
             'paid' => number_format($paid, 2, '.', ''),
             'due' => number_format(max(0, (float) $this->total - $paid), 2, '.', ''),
@@ -30,6 +37,13 @@ class BookingResource extends JsonResource
                 'id' => $this->customer->id,
                 'name' => $this->customer->name,
                 'phone' => $this->customer->phone,
+            ]),
+            'nursery' => $this->whenLoaded('nursery', fn (): array => [
+                'id' => $this->nursery->id,
+                'name' => $this->nursery->name,
+                'slug' => $this->nursery->slug,
+                'phone' => $this->nursery->phone,
+                'address' => $this->nursery->address ?? null,
             ]),
             'lines' => $this->whenLoaded('lines', fn (): array => $this->lines->map(fn ($line): array => [
                 'id' => $line->id,

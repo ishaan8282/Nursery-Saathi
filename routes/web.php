@@ -14,3 +14,6 @@ Route::view('/app/manager/{path?}', 'app')
     ->middleware(['auth', 'role:manager'])
     ->name('manager.app');
 Route::view('/n/{slug}', 'app')->name('nurseries.public');
+Route::view('/account/{path?}', 'app')
+    ->where('path', '.*')
+    ->name('customer.account');

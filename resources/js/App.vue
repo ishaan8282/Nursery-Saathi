@@ -1,17 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import CustomerAccountPage from './CustomerAccountPage.vue';
+import PublicMarketplacePage from './PublicMarketplacePage.vue';
 import PublicNurseryPage from './PublicNurseryPage.vue';
 import SuperAdminPage from './SuperAdminPage.vue';
 import ManagerWorkspace from './ManagerWorkspace.vue';
 
+const isMarketplaceHome = window.location.pathname === '/';
+const isCustomerAccountPage = window.location.pathname === '/account' || window.location.pathname.startsWith('/account/');
 const publicNurserySlug = window.location.pathname.match(/^\/n\/([^/]+)\/?$/)?.[1] ?? '';
 const isPublicNurseryPage = publicNurserySlug !== '';
 
 interface User {
     id: number;
     name: string;
-    email: string;
-    role: 'super_admin' | 'manager';
+    email: string | null;
+    phone?: string | null;
+    role: 'super_admin' | 'manager' | 'customer';
     nursery_id: number | null;
     nursery?: { id: number; name: string; slug: string } | null;
 }
@@ -356,7 +361,7 @@ async function logout(): Promise<void> {
 }
 
 onMounted(() => {
-    if (!isPublicNurseryPage) loadSession();
+    if (!isPublicNurseryPage && !isMarketplaceHome && !isCustomerAccountPage) loadSession();
 });
 </script>
 
@@ -364,7 +369,9 @@ onMounted(() => {
     <div v-if="logoutError" class="fixed inset-x-4 top-4 z-50 mx-auto max-w-lg rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-900 shadow-lg" role="alert">
         {{ logoutError }}
     </div>
-    <PublicNurseryPage v-if="isPublicNurseryPage" :slug="publicNurserySlug" />
+    <PublicMarketplacePage v-if="isMarketplaceHome" />
+    <CustomerAccountPage v-else-if="isCustomerAccountPage" />
+    <PublicNurseryPage v-else-if="isPublicNurseryPage" :slug="publicNurserySlug" />
     <ManagerWorkspace v-else-if="user?.role === 'manager'" :user="user" @logout="logout" />
     <main v-else class="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 pb-10 pt-5 sm:px-6 lg:px-8">
         <header v-if="!isSuperAdmin" class="flex items-center justify-between gap-4 border-b border-stone-200 pb-4">
@@ -410,6 +417,16 @@ onMounted(() => {
         </section>
 
         <SuperAdminPage v-else-if="isSuperAdmin" :user-name="user.name" @logout="logout" />
+
+        <section v-else-if="user.role === 'customer'" class="mx-auto grid max-w-md flex-1 content-center gap-4 py-10 text-center">
+            <h1 class="text-2xl font-bold text-stone-950">Namaste, {{ user.name }}</h1>
+            <p class="text-sm text-stone-600">Aap customer account se signed in hain. Apni profile aur orders dekhne ke liye My Account kholein, ya nursery owner login ke liye sign out karein.</p>
+            <div class="flex flex-wrap justify-center gap-3">
+                <a href="/account" class="inline-flex min-h-11 items-center rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white">Open My Account</a>
+                <a href="/" class="inline-flex min-h-11 items-center rounded-xl border border-stone-300 px-5 text-sm font-bold">Browse Shop</a>
+                <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-5 text-sm font-bold" @click="logout">Sign out</button>
+            </div>
+        </section>
 
         <section v-else class="grid flex-1 content-start gap-6 py-7">
             <div>

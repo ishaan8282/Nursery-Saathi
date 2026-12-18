@@ -65,10 +65,10 @@ class BookingController extends Controller
 
             foreach ($data['lines'] as $lineIndex => $line) {
                 $item = $items->get($line['nursery_item_id']);
-                $available = max(0, $item->stock - $item->reserved_stock);
+                $available = $item->availableStock();
 
                 if ($line['quantity'] > $available) {
-                    $itemDescription = $this->describeItem($item);
+                    $itemDescription = $item->describe();
 
                     throw ValidationException::withMessages([
                         "lines.{$lineIndex}.quantity" => "{$itemDescription}: stock {$item->stock}, reserved {$item->reserved_stock}, available {$available}; aapne {$line['quantity']} maange hain. Quantity kam karein ya stock update karein.",
@@ -98,7 +98,7 @@ class BookingController extends Controller
                     'nursery_id' => $user->nursery_id,
                     'booking_id' => $booking->id,
                     'nursery_item_id' => $item->id,
-                    'item_description' => $this->describeItem($item),
+                    'item_description' => $item->describe(),
                     'quantity' => $line['quantity'],
                     'rate' => $item->price,
                     'line_total' => number_format($lineTotalCents / 100, 2, '.', ''),
@@ -117,15 +117,6 @@ class BookingController extends Controller
         return (new BookingResource($booking->load(['customer', 'lines'])->loadSum('payments', 'amount')))
             ->response()
             ->setStatusCode(201);
-    }
-
-    private function describeItem(NurseryItem $item): string
-    {
-        return $item->variety->fruit_type.' · '.$item->variety->name.' · '.(
-            $item->type === 'plant'
-                ? ($item->age_from === $item->age_to ? "{$item->age_from} year plant" : "{$item->age_from}-{$item->age_to} years plant")
-                : 'Budwood stick'
-        );
     }
 
     public function updateStatus(UpdateBookingStatusRequest $request, Booking $booking): BookingResource
@@ -216,12 +207,19 @@ class BookingController extends Controller
                 throw ValidationException::withMessages(['amount' => 'Payment booking ke due amount se zyada nahi ho sakta.']);
             }
 
-            return BookingPayment::create([
+            $payment = BookingPayment::create([
                 ...$data,
                 'nursery_id' => $lockedBooking->nursery_id,
                 'booking_id' => $lockedBooking->id,
                 'received_by_user_id' => $request->user()->id,
             ]);
+
+            $newPaidCents = $paidCents + $amountCents;
+            $lockedBooking->update([
+                'payment_status' => $newPaidCents >= $totalCents ? 'paid' : 'partial',
+            ]);
+
+            return $payment;
         });
 
         $booking->refresh()->load(['customer', 'lines', 'payments'])->loadSum('payments', 'amount');

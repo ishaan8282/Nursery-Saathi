@@ -7,15 +7,43 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 class Booking extends Model
 {
     use BelongsToNursery, SoftDeletes;
 
     protected $fillable = [
-        'nursery_id', 'customer_id', 'created_by_user_id', 'booking_date', 'requirement_notes',
-        'expected_delivery_date', 'delivered_at', 'status', 'total',
+        'order_number',
+        'nursery_id',
+        'customer_id',
+        'created_by_user_id',
+        'booking_date',
+        'requirement_notes',
+        'expected_delivery_date',
+        'delivered_at',
+        'status',
+        'source',
+        'fulfillment_type',
+        'delivery_fee',
+        'shipping_address',
+        'payment_method',
+        'payment_status',
+        'expires_at',
+        'total',
     ];
+
+    protected $attributes = [
+        'status' => 'new',
+        'source' => 'manual',
+        'delivery_fee' => '0.00',
+        'payment_status' => 'unpaid',
+    ];
+
+    public static function generateOrderNumber(): string
+    {
+        return 'ORD-'.now()->format('Ymd').'-'.strtoupper(Str::random(6));
+    }
 
     public function customer(): BelongsTo
     {
@@ -38,6 +66,8 @@ class Booking extends Model
             'booking_date' => 'date',
             'expected_delivery_date' => 'date',
             'delivered_at' => 'datetime',
+            'expires_at' => 'datetime',
+            'delivery_fee' => 'decimal:2',
             'total' => 'decimal:2',
         ];
     }

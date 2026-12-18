@@ -7,7 +7,6 @@ use App\Http\Requests\Items\ListNurseryItemsRequest;
 use App\Http\Resources\PublicNurseryItemResource;
 use App\Models\Nursery;
 use App\Models\NurseryItem;
-use App\Models\Scopes\NurseryScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 
@@ -21,17 +20,8 @@ class PublicNurseryController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        $availableItems = NurseryItem::withoutGlobalScope(NurseryScope::class)
-            ->with(['variety:id,fruit_type,name,is_active'])
-            ->where('nursery_items.nursery_id', $nursery->id)
-            ->where('nursery_items.is_active', true)
-            ->whereRaw('nursery_items.stock - nursery_items.reserved_stock > 0')
-            ->whereHas('variety', fn (Builder $varieties): Builder => $varieties
-                ->where('varieties.is_active', true)
-                ->whereHas('nurserySettings', fn (Builder $settings): Builder => $settings
-                    ->withoutGlobalScope(NurseryScope::class)
-                    ->where('nursery_varieties.nursery_id', $nursery->id)
-                    ->where('nursery_varieties.is_active', true)));
+        $availableItems = NurseryItem::publiclyAvailableForNursery($nursery->id)
+            ->with(['variety:id,fruit_type,name,is_active']);
 
         $typeCounts = (clone $availableItems)
             ->selectRaw('nursery_items.type as item_type')
@@ -69,6 +59,12 @@ class PublicNurseryController extends Controller
                     'slug' => $nursery->slug,
                     'phone' => $nursery->phone,
                     'address' => $nursery->address,
+                    'online_orders_enabled' => $nursery->online_orders_enabled,
+                    'cod_enabled' => $nursery->cod_enabled,
+                    'pickup_enabled' => $nursery->pickup_enabled,
+                    'delivery_enabled' => $nursery->delivery_enabled,
+                    'delivery_fee' => number_format((float) $nursery->delivery_fee, 2, '.', ''),
+                    'razorpay_enabled' => $nursery->razorpay_enabled && $nursery->razorpay_key_id !== null && $nursery->razorpay_key_secret !== null,
                 ],
                 'items' => PublicNurseryItemResource::collection($items->items())->resolve($request),
                 'filters' => [

@@ -55,4 +55,13 @@ class UserFactory extends Factory
             'role' => AccountRole::SuperAdmin,
         ]);
     }
+
+    public function customer(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'nursery_id' => null,
+            'phone' => fake()->unique()->numerify('9#########'),
+            'role' => AccountRole::Customer,
+        ]);
+    }
 }

@@ -23,6 +23,12 @@ class NurseryFactory extends Factory
             'phone' => fake()->numerify('9#########'),
             'address' => fake()->address(),
             'is_active' => true,
+            'online_orders_enabled' => true,
+            'cod_enabled' => true,
+            'pickup_enabled' => true,
+            'delivery_enabled' => true,
+            'delivery_fee' => '0.00',
+            'razorpay_enabled' => false,
         ];
     }
 }

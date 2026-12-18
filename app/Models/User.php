@@ -8,11 +8,12 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['nursery_id', 'name', 'email', 'password', 'role', 'is_active'])]
+#[Fillable(['nursery_id', 'name', 'email', 'phone', 'village_city', 'default_address', 'password', 'role', 'is_active'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -24,6 +25,16 @@ class User extends Authenticatable
         return $this->belongsTo(Nursery::class);
     }
 
+    public function customerProfiles(): HasMany
+    {
+        return $this->hasMany(Customer::class);
+    }
+
+    public function carts(): HasMany
+    {
+        return $this->hasMany(Cart::class);
+    }
+
     public function isSuperAdmin(): bool
     {
         return $this->role === AccountRole::SuperAdmin;
@@ -32,6 +43,11 @@ class User extends Authenticatable
     public function isManager(): bool
     {
         return $this->role === AccountRole::Manager;
+    }
+
+    public function isCustomer(): bool
+    {
+        return $this->role === AccountRole::Customer;
     }
 
     /**

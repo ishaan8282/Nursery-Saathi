@@ -12,9 +12,16 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     interface BookingLine { id: number; item_description: string; quantity: number; rate: string; line_total: string }
     interface Payment { id: number; amount: string; paid_at: string; method: string; reference: string | null; notes: string | null }
     interface Booking {
-        id: number; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
-        requirement_notes: string | null; status: 'new' | 'confirmed' | 'delivered' | 'cancelled'; total: string; paid: string; due: string;
+        id: number; order_number: string | null; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
+        requirement_notes: string | null; status: 'new' | 'confirmed' | 'delivered' | 'cancelled'; source: string;
+        fulfillment_type: 'pickup' | 'delivery' | null; delivery_fee: string; shipping_address: string | null;
+        payment_method: string | null; payment_status: string; total: string; paid: string; due: string;
         customer: { id: number; name: string; phone: string }; lines: BookingLine[]; payments?: Payment[];
+    }
+    interface StoreSettings {
+        online_orders_enabled: boolean; cod_enabled: boolean; pickup_enabled: boolean; delivery_enabled: boolean;
+        delivery_fee: string; razorpay_enabled: boolean; razorpay_key_id: string | null;
+        has_razorpay_key_secret: boolean; has_razorpay_webhook_secret: boolean;
     }
     interface Page<T> { data: T[]; links: { next: string | null; prev: string | null }; meta: { current_page: number; last_page: number; total: number } }
     interface Report {
@@ -38,6 +45,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         { key: 'customers', label: 'Customers', icon: '👥', href: '/app/manager/customers' },
         { key: 'bookings', label: 'Bookings', icon: '🧾', href: '/app/manager/bookings' },
         { key: 'reports', label: 'Sales reports', icon: '📊', href: '/app/manager/reports' },
+        { key: 'settings', label: 'Store settings', icon: '🛒', href: '/app/manager/settings' },
     ];
     const monthOptions = [
         { value: 1, label: 'Jan' }, { value: 2, label: 'Feb' }, { value: 3, label: 'Mar' }, { value: 4, label: 'Apr' },
@@ -114,6 +122,20 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     const reportFrom = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
     const reportTo = ref(new Date().toISOString().slice(0, 10));
     const reportPage = ref(1);
+    const storeSettingsLoaded = ref(false);
+    const storeSettingsForm = reactive({
+        online_orders_enabled: true,
+        cod_enabled: true,
+        pickup_enabled: true,
+        delivery_enabled: true,
+        delivery_fee: 0,
+        razorpay_enabled: false,
+        razorpay_key_id: '',
+        razorpay_key_secret: '',
+        razorpay_webhook_secret: '',
+        has_razorpay_key_secret: false,
+        has_razorpay_webhook_secret: false,
+    });
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestLoad = 0;
     let sectionLoadId = 0;
@@ -643,6 +665,61 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         finally { loading.value = false; }
     }
 
+    async function loadStoreSettings(): Promise<void> {
+        loading.value = true;
+        errorMessage.value = '';
+        try {
+            const response = await request<{ data: StoreSettings }>('/api/store-settings');
+            const s = response.data;
+            storeSettingsForm.online_orders_enabled = s.online_orders_enabled;
+            storeSettingsForm.cod_enabled = s.cod_enabled;
+            storeSettingsForm.pickup_enabled = s.pickup_enabled;
+            storeSettingsForm.delivery_enabled = s.delivery_enabled;
+            storeSettingsForm.delivery_fee = Number(s.delivery_fee);
+            storeSettingsForm.razorpay_enabled = s.razorpay_enabled;
+            storeSettingsForm.razorpay_key_id = s.razorpay_key_id ?? '';
+            storeSettingsForm.razorpay_key_secret = '';
+            storeSettingsForm.razorpay_webhook_secret = '';
+            storeSettingsForm.has_razorpay_key_secret = s.has_razorpay_key_secret;
+            storeSettingsForm.has_razorpay_webhook_secret = s.has_razorpay_webhook_secret;
+            storeSettingsLoaded.value = true;
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Store settings load nahi hui.';
+        } finally {
+            loading.value = false;
+        }
+    }
+
+    async function saveStoreSettings(): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            const response = await request<{ data: StoreSettings }>('/api/store-settings', {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    online_orders_enabled: storeSettingsForm.online_orders_enabled,
+                    cod_enabled: storeSettingsForm.cod_enabled,
+                    pickup_enabled: storeSettingsForm.pickup_enabled,
+                    delivery_enabled: storeSettingsForm.delivery_enabled,
+                    delivery_fee: storeSettingsForm.delivery_fee,
+                    razorpay_enabled: storeSettingsForm.razorpay_enabled,
+                    razorpay_key_id: storeSettingsForm.razorpay_key_id || null,
+                    razorpay_key_secret: storeSettingsForm.razorpay_key_secret || null,
+                    razorpay_webhook_secret: storeSettingsForm.razorpay_webhook_secret || null,
+                }),
+            });
+            storeSettingsForm.has_razorpay_key_secret = response.data.has_razorpay_key_secret;
+            storeSettingsForm.has_razorpay_webhook_secret = response.data.has_razorpay_webhook_secret;
+            storeSettingsForm.razorpay_key_secret = '';
+            storeSettingsForm.razorpay_webhook_secret = '';
+            showSuccess('Store settings save ho gayi.');
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Store settings save nahi hui.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
     async function loadSectionData(): Promise<void> {
         const requestId = ++sectionLoadId;
 
@@ -652,6 +729,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             else if (section.value === 'customers') await loadCustomers(1);
             else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
             else if (section.value === 'reports') await loadReport(1);
+            else if (section.value === 'settings') await loadStoreSettings();
             else {
                 window.history.replaceState({}, '', '/app/manager/stock');
                 currentPath.value = '/app/manager/stock';
@@ -1487,10 +1565,28 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             >
                                 <div class="flex flex-wrap items-start justify-between gap-2">
                                     <div>
-                                        <p class="font-bold">#{{ booking.id }} · {{ booking.customer.name }}</p>
-                                        <p class="text-xs text-stone-600">{{ booking.customer.phone }} · {{ booking.booking_date }}</p>
-                                    </div><span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status }}</span>
+                                        <p class="font-bold">
+                                            {{ booking.order_number ? booking.order_number : `#${booking.id}` }} · {{ booking.customer.name }}
+                                        </p>
+                                        <p class="text-xs text-stone-600">
+                                            {{ booking.customer.phone }} · {{ booking.booking_date }}
+                                            <template v-if="booking.fulfillment_type">
+                                                · {{ booking.fulfillment_type === 'pickup' ? 'Self-Pickup' : 'Home Delivery' }}
+                                            </template>
+                                        </p>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span
+                                            v-if="booking.source === 'online'"
+                                            class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900"
+                                        >Online</span>
+                                        <span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status }}</span>
+                                    </div>
                                 </div>
+                                <p
+                                    v-if="booking.shipping_address"
+                                    class="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-700"
+                                ><b>Address:</b> {{ booking.shipping_address }}</p>
                                 <ul class="grid gap-1 text-sm text-stone-700">
                                     <li
                                         v-for="line in booking.lines"
@@ -1745,6 +1841,92 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </ul>
                         </section>
                     </template>
+                </section>
+
+                <section
+                    v-else-if="section === 'settings'"
+                    class="grid content-start gap-5"
+                >
+                    <div>
+                        <h1 class="text-3xl font-bold">Store settings</h1>
+                        <p class="mt-1 text-sm text-stone-600">Apne public storefront par online ordering, self-pickup, home delivery aur payment options control karein.</p>
+                    </div>
+                    <div
+                        v-if="loading && !storeSettingsLoaded"
+                        class="py-10 text-center text-stone-600"
+                    >Store settings load ho rahi hain…</div>
+                    <form
+                        v-else
+                        class="grid max-w-2xl gap-5 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm"
+                        @submit.prevent="saveStoreSettings"
+                    >
+                        <label class="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-stone-200 p-4">
+                            <span>
+                                <b class="block text-sm text-stone-950">Online Cart & Checkout ON karein</b>
+                                <span class="text-xs text-stone-600">Public page par buyers seedha cart mein item add karke order place kar sakenge.</span>
+                            </span>
+                            <input v-model="storeSettingsForm.online_orders_enabled" type="checkbox" class="size-5 shrink-0">
+                        </label>
+
+                        <div class="grid gap-3 rounded-2xl border border-stone-200 p-4">
+                            <p class="text-sm font-bold text-stone-950">Delivery / Pickup Options</p>
+                            <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
+                                <input v-model="storeSettingsForm.pickup_enabled" type="checkbox" class="size-5">
+                                Self-Pickup from Nursery allow karein
+                            </label>
+                            <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
+                                <input v-model="storeSettingsForm.delivery_enabled" type="checkbox" class="size-5">
+                                Home Delivery allow karein
+                            </label>
+                            <label
+                                v-if="storeSettingsForm.delivery_enabled"
+                                class="grid gap-1 text-xs font-bold text-stone-700 sm:max-w-xs"
+                            >
+                                Delivery fee (₹) — Free ke liye 0 rakhein
+                                <input
+                                    v-model.number="storeSettingsForm.delivery_fee"
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                        </div>
+
+                        <div class="grid gap-3 rounded-2xl border border-stone-200 p-4">
+                            <p class="text-sm font-bold text-stone-950">Payment Methods</p>
+                            <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
+                                <input v-model="storeSettingsForm.cod_enabled" type="checkbox" class="size-5">
+                                Cash on Delivery / Pay at Nursery (COD)
+                            </label>
+                            <div class="grid gap-2 rounded-2xl bg-stone-50 p-3.5 text-xs text-stone-600">
+                                <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold text-stone-900">
+                                    <input v-model="storeSettingsForm.razorpay_enabled" type="checkbox" class="size-5">
+                                    Razorpay Online Payment (Phase 2 mein checkout par active hoga)
+                                </label>
+                                <div v-if="storeSettingsForm.razorpay_enabled" class="grid gap-2 pt-1">
+                                    <label class="grid gap-1 font-bold text-stone-700">
+                                        Razorpay Key ID
+                                        <input v-model="storeSettingsForm.razorpay_key_id" type="text" placeholder="rzp_live_..." class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
+                                    </label>
+                                    <label class="grid gap-1 font-bold text-stone-700">
+                                        Razorpay Key Secret {{ storeSettingsForm.has_razorpay_key_secret ? '(Saved — badalne ke liye naya daalein)' : '' }}
+                                        <input v-model="storeSettingsForm.razorpay_key_secret" type="password" autocomplete="new-password" placeholder="••••••••" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
+                                    </label>
+                                    <label class="grid gap-1 font-bold text-stone-700">
+                                        Razorpay Webhook Secret {{ storeSettingsForm.has_razorpay_webhook_secret ? '(Saved)' : '(Optional)' }}
+                                        <input v-model="storeSettingsForm.razorpay_webhook_secret" type="password" autocomplete="new-password" placeholder="••••••••" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button
+                            type="submit"
+                            :disabled="saving"
+                            class="min-h-12 justify-self-start rounded-xl bg-emerald-800 px-6 font-bold text-white disabled:opacity-50"
+                        >{{ saving ? 'Saving…' : 'Save store settings' }}</button>
+                    </form>
                 </section>
             </main>
         </div>

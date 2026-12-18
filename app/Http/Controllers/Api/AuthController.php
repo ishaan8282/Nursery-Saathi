@@ -22,7 +22,7 @@ class AuthController extends Controller
 
         $user = $request->user();
 
-        if (! $user->is_active || ($user->isManager() && ! $user->nursery()->where('is_active', true)->exists())) {
+        if (! $user->is_active || $user->isCustomer() || ($user->isManager() && ! $user->nursery()->where('is_active', true)->exists())) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

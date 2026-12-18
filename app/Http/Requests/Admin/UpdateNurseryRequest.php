@@ -35,6 +35,12 @@ class UpdateNurseryRequest extends FormRequest
             'phone' => ['sometimes', 'nullable', 'string', 'max:30'],
             'address' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'is_active' => ['sometimes', 'required', 'boolean'],
+            'online_orders_enabled' => ['sometimes', 'required', 'boolean'],
+            'cod_enabled' => ['sometimes', 'required', 'boolean'],
+            'pickup_enabled' => ['sometimes', 'required', 'boolean'],
+            'delivery_enabled' => ['sometimes', 'required', 'boolean'],
+            'delivery_fee' => ['sometimes', 'required', 'numeric', 'min:0', 'max:99999.99'],
+            'razorpay_enabled' => ['sometimes', 'required', 'boolean'],
         ];
     }
 }

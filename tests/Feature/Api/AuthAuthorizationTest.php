@@ -53,11 +53,30 @@ class AuthAuthorizationTest extends TestCase
             ->assertForbidden();
 
         $this->getJson('/api/items')->assertForbidden();
+        $this->getJson('/api/customer/profile')->assertForbidden();
     }
 
     public function test_guests_are_redirected_away_from_role_specific_pages(): void
     {
         $this->get('/app/admin/nurseries')->assertRedirect(route('login'));
         $this->get('/app/manager/stock')->assertRedirect(route('login'));
+    }
+
+    public function test_customer_cannot_access_admin_or_manager_routes_or_apis(): void
+    {
+        $customer = User::factory()->customer()->make();
+
+        $this->actingAs($customer, 'web')
+            ->get('/app/admin/nurseries')
+            ->assertForbidden();
+
+        $this->get('/app/manager/stock')->assertForbidden();
+        $this->getJson('/api/admin/nurseries')->assertForbidden();
+        $this->getJson('/api/admin/dashboard')->assertForbidden();
+        $this->getJson('/api/admin/users')->assertForbidden();
+        $this->getJson('/api/admin/orders')->assertForbidden();
+        $this->getJson('/api/items')->assertForbidden();
+        $this->getJson('/api/bookings')->assertForbidden();
+        $this->getJson('/api/me')->assertOk()->assertJsonPath('data.role', 'customer');
     }
 }

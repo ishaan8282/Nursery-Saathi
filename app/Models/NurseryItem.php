@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToNursery;
+use App\Models\Scopes\NurseryScope;
 use Database\Factories\NurseryItemFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -47,6 +49,38 @@ class NurseryItem extends Model
     public function variety(): BelongsTo
     {
         return $this->belongsTo(Variety::class);
+    }
+
+    public function availableStock(): int
+    {
+        return max(0, $this->stock - $this->reserved_stock);
+    }
+
+    public function describe(): string
+    {
+        return $this->variety->fruit_type.' · '.$this->variety->name.' · '.(
+            $this->type === 'plant'
+                ? ($this->age_from === $this->age_to ? "{$this->age_from} year plant" : "{$this->age_from}-{$this->age_to} years plant")
+                : 'Budwood stick'
+        );
+    }
+
+    /**
+     * Scope items that are active, in stock, and enabled for public storefront sale.
+     */
+    public function scopePubliclyAvailableForNursery(Builder $query, int $nurseryId): Builder
+    {
+        return $query
+            ->withoutGlobalScope(NurseryScope::class)
+            ->where('nursery_items.nursery_id', $nurseryId)
+            ->where('nursery_items.is_active', true)
+            ->whereRaw('nursery_items.stock - nursery_items.reserved_stock > 0')
+            ->whereHas('variety', fn (Builder $varieties): Builder => $varieties
+                ->where('varieties.is_active', true)
+                ->whereHas('nurserySettings', fn (Builder $settings): Builder => $settings
+                    ->withoutGlobalScope(NurseryScope::class)
+                    ->where('nursery_varieties.nursery_id', $nurseryId)
+                    ->where('nursery_varieties.is_active', true)));
     }
 
     protected static function booted(): void

@@ -1,11 +1,17 @@
 <script setup lang="ts">
-    import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+    import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
     interface PublicNursery {
         name: string;
         slug: string;
         phone: string | null;
         address: string | null;
+        online_orders_enabled: boolean;
+        cod_enabled: boolean;
+        pickup_enabled: boolean;
+        delivery_enabled: boolean;
+        delivery_fee: string;
+        razorpay_enabled: boolean;
     }
 
     interface PublicItem {
@@ -16,9 +22,59 @@
         age_label: string | null;
         unit: 'plant' | 'stick';
         price: string;
+        available_stock: number;
         pieces_per_bundle: number | null;
         bundle_price: string | null;
         available_months: number[] | null;
+    }
+
+    interface CartItemEntry {
+        id: number;
+        nursery_item_id: number;
+        quantity: number;
+        available_stock: number;
+        is_available: boolean;
+        unit_price: string;
+        line_total: string;
+        variety_name: string;
+        fruit_type: string;
+        type: 'plant' | 'budwood';
+        age_label: string | null;
+        unit: 'plant' | 'stick';
+        image_url: string | null;
+    }
+
+    interface CartState {
+        items: CartItemEntry[];
+        items_count: number;
+        subtotal: string;
+        delivery_fee: string;
+        has_unavailable_items: boolean;
+    }
+
+    interface PlacedOrder {
+        id: number;
+        order_number: string | null;
+        booking_date?: string;
+        status: string;
+        fulfillment_type: 'pickup' | 'delivery' | null;
+        delivery_fee: string;
+        shipping_address: string | null;
+        payment_method: string | null;
+        payment_status: string;
+        total: string;
+        nursery?: { id: number; name: string; slug: string; phone: string | null };
+        customer?: { id: number; name: string; phone: string };
+        lines?: { id: number; item_description: string; quantity: number; rate: string; line_total: string }[];
+    }
+
+    interface CustomerAccount {
+        id: number;
+        name: string;
+        phone: string | null;
+        email: string | null;
+        default_address?: string | null;
+        role: 'super_admin' | 'manager' | 'customer';
     }
 
     interface PublicNurseryPageResponse {
@@ -44,6 +100,29 @@
     const loading = ref(true);
     const errorMessage = ref('');
     const brokenImageIds = ref<Set<number>>(new Set());
+    const cart = ref<CartState | null>(null);
+    const cartOpen = ref(false);
+    const drawerView = ref<'cart' | 'auth' | 'checkout' | 'success' | 'orders'>('cart');
+    const authMode = ref<'login' | 'register'>('login');
+    const pendingAuthAction = ref<'checkout' | 'orders' | null>(null);
+    const customerUser = ref<CustomerAccount | null>(null);
+    const myOrders = ref<PlacedOrder[]>([]);
+    const ordersLoading = ref(false);
+    const cartBusy = ref(false);
+    const cartError = ref('');
+    const cartNotice = ref('');
+    const placedOrder = ref<PlacedOrder | null>(null);
+    const loginForm = reactive({ login: '', password: '' });
+    const registerForm = reactive({ name: '', phone: '', email: '', password: '', password_confirmation: '' });
+    const checkoutForm = reactive({
+        customer_name: '',
+        customer_phone: '',
+        fulfillment_type: 'pickup' as 'pickup' | 'delivery',
+        shipping_address: '',
+        expected_delivery_date: '',
+        requirement_notes: '',
+        payment_method: 'cod' as 'cod',
+    });
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestRequest = 0;
 
@@ -51,6 +130,17 @@
     const firstItem = computed(() => totalItems.value === 0 ? 0 : (currentPage.value - 1) * 12 + 1);
     const lastItem = computed(() => Math.min(currentPage.value * 12, totalItems.value));
     const activeTypeCount = computed(() => typeCounts.value[selectedType.value]);
+    const canOrderOnline = computed(() => Boolean(
+        nursery.value?.online_orders_enabled
+        && nursery.value?.cod_enabled
+        && (nursery.value?.pickup_enabled || nursery.value?.delivery_enabled),
+    ));
+    const checkoutDeliveryFee = computed(() => {
+        if (checkoutForm.fulfillment_type !== 'delivery') return 0;
+
+        return Number(nursery.value?.delivery_fee ?? 0);
+    });
+    const checkoutTotal = computed(() => Number(cart.value?.subtotal ?? 0) + checkoutDeliveryFee.value);
 
     const carouselSlides = [
         { emoji: '🌱', title: 'Fresh fruit plants', text: 'Har plant nursery mein care ke saath taiyar hota hai. Variety, age aur rate catalogue mein pehle hi check karein.', classes: 'from-emerald-800 to-emerald-950' },
@@ -148,8 +238,287 @@
         }
     }
 
-    function formatInr(amount: string): string {
+    function formatInr(amount: string | number): string {
         return new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(amount));
+    }
+
+    function csrfToken(): string {
+        const entry = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
+
+        return entry ? decodeURIComponent(entry.slice('XSRF-TOKEN='.length)) : '';
+    }
+
+    async function cartRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
+        const headers = new Headers(options.headers);
+        headers.set('Accept', 'application/json');
+        const method = (options.method ?? 'GET').toUpperCase();
+
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+            const token = csrfToken();
+            if (token) headers.set('X-XSRF-TOKEN', token);
+            if (options.body) headers.set('Content-Type', 'application/json');
+        }
+
+        const response = await fetch(url, { ...options, headers, credentials: 'same-origin' });
+        const payload = await response.json().catch(() => null);
+
+        if (!response.ok) {
+            const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
+            throw new Error(validationMessage || payload?.message || 'Request fail ho gayi. Dobara try karein.');
+        }
+
+        return payload as T;
+    }
+
+    function syncDefaultFulfillmentType(): void {
+        if (!nursery.value) return;
+        if (checkoutForm.fulfillment_type === 'pickup' && !nursery.value.pickup_enabled && nursery.value.delivery_enabled) {
+            checkoutForm.fulfillment_type = 'delivery';
+        } else if (checkoutForm.fulfillment_type === 'delivery' && !nursery.value.delivery_enabled && nursery.value.pickup_enabled) {
+            checkoutForm.fulfillment_type = 'pickup';
+        }
+    }
+
+    function cartItemFor(nurseryItemId: number): CartItemEntry | undefined {
+        return cart.value?.items.find((entry) => entry.nursery_item_id === nurseryItemId);
+    }
+
+    function showCartNotice(message: string): void {
+        cartNotice.value = message;
+        window.setTimeout(() => {
+            if (cartNotice.value === message) cartNotice.value = '';
+        }, 3000);
+    }
+
+    async function loadCart(): Promise<void> {
+        try {
+            const response = await cartRequest<{ data: CartState }>(`/api/public/nurseries/${encodeURIComponent(props.slug)}/cart`);
+            cart.value = response.data;
+        } catch {
+            // Keep storefront usable even if cart fails to load on initial mount.
+        }
+    }
+
+    async function addToCart(item: PublicItem): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            const response = await cartRequest<{ data: CartState }>(
+                `/api/public/nurseries/${encodeURIComponent(props.slug)}/cart/items`,
+                { method: 'POST', body: JSON.stringify({ nursery_item_id: item.id, quantity: 1 }) },
+            );
+            cart.value = response.data;
+            showCartNotice(`${item.variety.name} cart mein add ho gaya.`);
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Cart mein add nahi hua.';
+            openCartDrawer('cart');
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    async function updateCartQuantity(cartItem: CartItemEntry, quantity: number): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            const response = await cartRequest<{ data: CartState }>(
+                `/api/public/nurseries/${encodeURIComponent(props.slug)}/cart/items/${cartItem.id}`,
+                { method: 'PATCH', body: JSON.stringify({ quantity: Math.max(0, quantity) }) },
+            );
+            cart.value = response.data;
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Quantity update nahi hui.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    async function removeCartItem(cartItem: CartItemEntry): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            const response = await cartRequest<{ data: CartState }>(
+                `/api/public/nurseries/${encodeURIComponent(props.slug)}/cart/items/${cartItem.id}`,
+                { method: 'DELETE' },
+            );
+            cart.value = response.data;
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Item remove nahi hua.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    function prefillCheckoutFromUser(account: CustomerAccount): void {
+        if (!checkoutForm.customer_name.trim()) checkoutForm.customer_name = account.name;
+        if (!checkoutForm.customer_phone.trim() && account.phone) checkoutForm.customer_phone = account.phone;
+        if (!checkoutForm.shipping_address.trim() && account.default_address) checkoutForm.shipping_address = account.default_address;
+    }
+
+    async function loadCustomerSession(): Promise<void> {
+        try {
+            const response = await cartRequest<{ data: CustomerAccount }>('/api/me');
+            if (response.data.role === 'customer') {
+                customerUser.value = response.data;
+                prefillCheckoutFromUser(response.data);
+            } else {
+                customerUser.value = null;
+            }
+        } catch {
+            customerUser.value = null;
+        }
+    }
+
+    async function loadMyOrders(): Promise<void> {
+        if (!customerUser.value) return;
+        ordersLoading.value = true;
+        cartError.value = '';
+        try {
+            const response = await cartRequest<{ data: PlacedOrder[] }>('/api/customer/orders');
+            myOrders.value = response.data;
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Orders load nahi hue.';
+        } finally {
+            ordersLoading.value = false;
+        }
+    }
+
+    async function loginCustomer(): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' });
+            const response = await cartRequest<{ data: CustomerAccount }>('/api/customer/login', {
+                method: 'POST',
+                body: JSON.stringify(loginForm),
+            });
+            customerUser.value = response.data;
+            prefillCheckoutFromUser(response.data);
+            loginForm.password = '';
+            await loadCart();
+            await continueAfterAuth();
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Sign in nahi ho paya.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    async function registerCustomer(): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            await fetch('/sanctum/csrf-cookie', { credentials: 'same-origin' });
+            const response = await cartRequest<{ data: CustomerAccount }>('/api/customer/register', {
+                method: 'POST',
+                body: JSON.stringify(registerForm),
+            });
+            customerUser.value = response.data;
+            prefillCheckoutFromUser(response.data);
+            registerForm.password = '';
+            registerForm.password_confirmation = '';
+            await loadCart();
+            await continueAfterAuth();
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Account nahi ban paya.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    async function logoutCustomer(): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            await cartRequest('/api/logout', { method: 'POST' });
+            customerUser.value = null;
+            myOrders.value = [];
+            await loadCart();
+            if (drawerView.value === 'checkout' || drawerView.value === 'orders') {
+                drawerView.value = 'cart';
+            }
+            showCartNotice('Sign out ho gaye.');
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Sign out nahi ho paya.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
+    async function continueAfterAuth(): Promise<void> {
+        const nextAction = pendingAuthAction.value;
+        pendingAuthAction.value = null;
+
+        if (nextAction === 'checkout') {
+            drawerView.value = 'checkout';
+            return;
+        }
+
+        if (nextAction === 'orders') {
+            drawerView.value = 'orders';
+            await loadMyOrders();
+            return;
+        }
+
+        closeCartDrawer();
+        showCartNotice(`Namaste ${customerUser.value?.name ?? ''}!`);
+    }
+
+    function openCartDrawer(view: 'cart' | 'auth' | 'checkout' | 'success' | 'orders' = 'cart'): void {
+        syncDefaultFulfillmentType();
+        cartError.value = '';
+        if (view === 'checkout' && !customerUser.value) {
+            pendingAuthAction.value = 'checkout';
+            authMode.value = 'login';
+            drawerView.value = 'auth';
+        } else if (view === 'orders' && !customerUser.value) {
+            pendingAuthAction.value = 'orders';
+            authMode.value = 'login';
+            drawerView.value = 'auth';
+        } else {
+            drawerView.value = view;
+            if (view === 'orders') {
+                void loadMyOrders();
+            }
+        }
+        cartOpen.value = true;
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeCartDrawer(): void {
+        cartOpen.value = false;
+        document.body.style.overflow = '';
+    }
+
+    async function submitCheckout(): Promise<void> {
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            const payload = await cartRequest<{ data: PlacedOrder }>(
+                `/api/public/nurseries/${encodeURIComponent(props.slug)}/checkout`,
+                {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        customer_name: checkoutForm.customer_name,
+                        customer_phone: checkoutForm.customer_phone,
+                        fulfillment_type: checkoutForm.fulfillment_type,
+                        shipping_address: checkoutForm.fulfillment_type === 'delivery' ? checkoutForm.shipping_address : null,
+                        expected_delivery_date: checkoutForm.expected_delivery_date || null,
+                        requirement_notes: checkoutForm.requirement_notes || null,
+                        payment_method: checkoutForm.payment_method,
+                    }),
+                },
+            );
+            placedOrder.value = payload.data;
+            drawerView.value = 'success';
+            checkoutForm.requirement_notes = '';
+            checkoutForm.expected_delivery_date = '';
+            await Promise.all([loadCart(), loadPage(currentPage.value)]);
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Order place nahi hua. Dobara try karein.';
+        } finally {
+            cartBusy.value = false;
+        }
     }
 
     function hasWorkingImage(item: PublicItem): boolean {
@@ -190,6 +559,7 @@
 
             brokenImageIds.value = new Set();
             nursery.value = result.data.nursery;
+            syncDefaultFulfillmentType();
             startAutoSlide();
             items.value = result.data.items;
             typeCounts.value = result.data.filters.type_counts;
@@ -279,11 +649,12 @@
     function onLightboxKeydown(event: KeyboardEvent): void {
         if (event.key === 'Escape') {
             closeLightbox();
+            closeCartDrawer();
         }
     }
 
     onMounted(() => {
-        void loadPage();
+        void Promise.all([loadPage(), loadCustomerSession().then(() => loadCart())]);
         document.addEventListener('visibilitychange', onCarouselVisibilityChange);
         document.addEventListener('keydown', onLightboxKeydown);
     });
@@ -291,6 +662,7 @@
     onBeforeUnmount(() => {
         stopAutoSlide();
         closeLightbox();
+        closeCartDrawer();
         document.removeEventListener('visibilitychange', onCarouselVisibilityChange);
         document.removeEventListener('keydown', onLightboxKeydown);
     });
@@ -311,20 +683,64 @@
                 <span><span class="block text-sm font-bold text-emerald-950">Nursery Saathi</span><span class="block text-xs text-stone-600">Plants · Budwood · Direct booking</span></span>
             </a>
             <div class="flex items-center gap-2">
+                <template v-if="customerUser">
+                    <a
+                        href="/account"
+                        class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-800 bg-emerald-50 px-3 text-sm font-bold text-emerald-950"
+                    >
+                        <span aria-hidden="true">👤</span>
+                        <span class="hidden sm:inline">{{ customerUser.name }}</span>
+                        <span class="sm:hidden">Profile</span>
+                    </a>
+                    <button
+                        type="button"
+                        class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-sm font-bold text-stone-800 hover:bg-stone-50"
+                        @click="openCartDrawer('orders')"
+                    >
+                        <span aria-hidden="true">📦</span>
+                        <span class="hidden sm:inline">My Orders</span>
+                    </button>
+                </template>
+                <button
+                    v-else
+                    type="button"
+                    class="inline-flex min-h-11 items-center justify-center rounded-xl border border-stone-300 bg-white px-3 text-sm font-bold text-stone-800 hover:bg-stone-50"
+                    @click="openCartDrawer('auth')"
+                >Sign in</button>
+                <button
+                    v-if="canOrderOnline || (cart?.items_count ?? 0) > 0"
+                    type="button"
+                    class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-800 px-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-900"
+                    aria-label="Open cart"
+                    @click="openCartDrawer('cart')"
+                >
+                    <span aria-hidden="true">🛒</span>
+                    <span>Cart</span>
+                    <span
+                        v-if="(cart?.items_count ?? 0) > 0"
+                        class="rounded-full bg-white px-2 py-0.5 text-xs font-extrabold text-emerald-950"
+                    >{{ cart?.items_count }}</span>
+                </button>
                 <a
                     :href="shareLink"
                     target="_blank"
                     rel="noopener"
                     class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-stone-300 px-3 text-sm font-bold text-stone-800"
                     aria-label="Is nursery page ko WhatsApp par share karein"
-                ><span aria-hidden="true">📤</span>Share</a>
+                ><span aria-hidden="true">📤</span><span class="hidden sm:inline">Share</span></a>
                 <a
                     v-if="nursery?.phone"
                     :href="`tel:${nursery.phone}`"
-                    class="hidden min-h-11 items-center justify-center rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white sm:inline-flex"
+                    class="hidden min-h-11 items-center justify-center rounded-xl border border-emerald-800 px-4 text-sm font-bold text-emerald-900 sm:inline-flex"
                 >Call nursery</a>
             </div>
         </header>
+
+        <div
+            v-if="cartNotice"
+            class="fixed right-4 top-20 z-40 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-bold text-white shadow-lg"
+            role="status"
+        >{{ cartNotice }}</div>
 
         <section class="grid flex-1 content-start gap-6 py-5 sm:gap-8 sm:py-8">
             <section
@@ -587,13 +1003,13 @@
 
             <section
                 v-else
-                class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+                class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
                 aria-label="Available nursery items"
             >
                 <article
                     v-for="item in items"
                     :key="item.id"
-                    class="group grid content-start overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+                    class="group flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                 >
                     <div class="relative aspect-[4/3] overflow-hidden bg-gradient-to-br from-lime-50 via-emerald-50 to-amber-50">
                         <img
@@ -611,10 +1027,18 @@
                             role="img"
                             :aria-label="`Photo for ${item.variety.name} coming soon`"
                         ><span
-                                class="text-6xl"
+                                class="text-5xl"
                                 aria-hidden="true"
-                            >{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Nursery photo coming soon</span></div>
-                        <span class="pointer-events-none absolute left-3 top-3 z-10 rounded-full bg-white/95 px-3 py-1.5 text-xs font-bold capitalize text-emerald-950 shadow-sm"><span aria-hidden="true">{{ fruitEmoji(item.variety.fruit_type) }}</span> {{ item.variety.fruit_type }}</span>
+                            >{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Photo coming soon</span></div>
+                        <span class="pointer-events-none absolute left-3 top-3 z-10 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold capitalize text-emerald-950 shadow-sm"><span aria-hidden="true">{{ fruitEmoji(item.variety.fruit_type) }}</span> {{ item.variety.fruit_type }}</span>
+                        <a
+                            :href="itemShareLink(item)"
+                            target="_blank"
+                            rel="noopener"
+                            class="absolute right-3 top-3 z-10 grid size-9 place-items-center rounded-full bg-white/95 text-sm text-stone-700 shadow-sm transition hover:bg-white"
+                            :aria-label="`WhatsApp par ${item.variety.name} share karein`"
+                        ><span aria-hidden="true">📤</span></a>
+                        <span class="pointer-events-none absolute bottom-3 right-3 z-10 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-900 shadow-sm">{{ item.available_stock }} in stock</span>
                         <button
                             v-if="hasWorkingImage(item)"
                             type="button"
@@ -623,66 +1047,104 @@
                             @click="openLightbox(item)"
                         ></button>
                     </div>
-                    <div class="grid gap-3 p-4">
-                        <div class="flex min-h-12 items-start justify-between gap-3">
-                            <div>
-                                <h3 class="font-bold text-stone-950">{{ item.variety.name }}</h3>
-                                <p class="mt-1 text-sm text-stone-600">{{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p>
-                            </div><span class="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-bold text-stone-700">{{ item.type === 'plant' ? 'Plant' : 'Budwood' }}</span>
+                    <div class="flex flex-1 flex-col justify-between gap-3.5 p-4">
+                        <div class="grid gap-2">
+                            <div class="flex items-start justify-between gap-2">
+                                <h3 class="text-base font-bold leading-snug text-stone-950">{{ item.variety.name }}</h3>
+                                <span class="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-semibold text-stone-700">
+                                    {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood' }}
+                                </span>
+                            </div>
+                            <p
+                                v-if="item.bundle_price"
+                                class="text-xs font-semibold text-amber-900"
+                            >Bundle ({{ item.pieces_per_bundle }} sticks): ₹{{ formatInr(item.bundle_price) }}</p>
+                            <div
+                                v-if="item.available_months?.length"
+                                class="flex flex-wrap items-center gap-1.5 text-xs text-stone-600"
+                            >
+                                <span class="font-semibold">Season:</span>
+                                <span>{{ item.available_months.map((month) => monthNames[month - 1]).join(', ') }}</span>
+                            </div>
                         </div>
-                        <div class="flex items-end justify-between gap-2 rounded-xl bg-emerald-50 p-3">
-                            <div>
-                                <p class="text-xs font-semibold text-emerald-900">Price per {{ item.unit }}</p>
-                                <p class="mt-0.5 text-2xl font-extrabold tracking-tight text-emerald-950">₹{{ formatInr(item.price) }}</p>
-                            </div><span class="text-xs text-emerald-900">Call to book</span>
-                        </div>
-                        <div
-                            v-if="item.bundle_price"
-                            class="flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2.5"
-                        >
-                            <p class="text-xs font-semibold text-amber-950">{{ item.pieces_per_bundle }} sticks per bundle</p>
-                            <p class="font-bold text-amber-950">₹{{ formatInr(item.bundle_price) }}</p>
-                        </div>
-                        <div
-                            v-if="item.available_months?.length"
-                            class="flex flex-wrap items-center gap-x-2 gap-y-1"
-                        >
-                            <span class="text-xs font-semibold text-stone-600">Season:</span>
-                            <span
-                                class="flex gap-1"
-                                role="img"
-                                :aria-label="`Available months: ${item.available_months.map((month) => monthNames[month - 1]).join(', ')}`"
-                            ><span
-                                    v-for="month in 12"
-                                    :key="month"
-                                    class="size-2 rounded-full"
-                                    :class="item.available_months.includes(month) ? 'bg-emerald-600' : 'bg-stone-200'"
-                                    :title="monthNames[month - 1]"
-                                ></span></span>
-                            <span class="text-xs text-stone-600">{{ item.available_months.map((month) => monthNames[month - 1]).join(', ') }}</span>
-                        </div>
-                        <div
-                            v-if="nursery?.phone"
-                            class="flex gap-2"
-                        >
-                            <a
-                                :href="`tel:${nursery.phone}`"
-                                class="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-emerald-800 px-4 text-sm font-bold text-emerald-900 transition hover:bg-emerald-50"
-                            >Call to book</a>
-                            <a
-                                :href="whatsappLink(nursery.phone, `Namaste, mujhe ${item.variety.name} ${item.type === 'plant' ? 'plant' : 'budwood'} ke baare mein jaankari chahiye.`)"
-                                target="_blank"
-                                rel="noopener"
-                                class="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#25d366] px-3 text-sm font-bold text-white"
-                                :aria-label="`WhatsApp par ${item.variety.name} ke baare mein poochhein`"
-                            ><span aria-hidden="true">💬</span>WhatsApp</a>
-                            <a
-                                :href="itemShareLink(item)"
-                                target="_blank"
-                                rel="noopener"
-                                class="grid size-11 shrink-0 place-items-center rounded-xl border border-stone-300 text-stone-700"
-                                :aria-label="`WhatsApp par ${item.variety.name} share karein`"
-                            ><span aria-hidden="true">📤</span></a>
+
+                        <div class="grid gap-2.5">
+                            <div class="flex items-center justify-between gap-3">
+                                <div>
+                                    <p class="text-xl font-extrabold tracking-tight text-emerald-950">
+                                        ₹{{ formatInr(item.price) }}<span class="text-xs font-medium text-stone-600"> / {{ item.unit }}</span>
+                                    </p>
+                                </div>
+                                <template v-if="canOrderOnline">
+                                    <div
+                                        v-if="cartItemFor(item.id)"
+                                        class="flex min-h-10 items-center gap-1 rounded-xl border border-emerald-800 bg-emerald-50 p-1"
+                                    >
+                                        <button
+                                            type="button"
+                                            :disabled="cartBusy"
+                                            class="grid size-8 place-items-center rounded-lg bg-white text-base font-extrabold text-emerald-950 shadow-sm disabled:opacity-50"
+                                            :aria-label="`Decrease ${item.variety.name} quantity`"
+                                            @click="updateCartQuantity(cartItemFor(item.id)!, cartItemFor(item.id)!.quantity - 1)"
+                                        >−</button>
+                                        <button
+                                            type="button"
+                                            class="min-w-7 px-1 text-center text-sm font-extrabold text-emerald-950"
+                                            @click="openCartDrawer('cart')"
+                                        >{{ cartItemFor(item.id)!.quantity }}</button>
+                                        <button
+                                            type="button"
+                                            :disabled="cartBusy || cartItemFor(item.id)!.quantity >= item.available_stock"
+                                            class="grid size-8 place-items-center rounded-lg bg-emerald-800 text-base font-extrabold text-white shadow-sm disabled:opacity-40"
+                                            :aria-label="`Increase ${item.variety.name} quantity`"
+                                            @click="updateCartQuantity(cartItemFor(item.id)!, cartItemFor(item.id)!.quantity + 1)"
+                                        >+</button>
+                                    </div>
+                                    <button
+                                        v-else
+                                        type="button"
+                                        :disabled="cartBusy || item.available_stock < 1"
+                                        class="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white transition hover:bg-emerald-900 disabled:opacity-40"
+                                        @click="addToCart(item)"
+                                    >
+                                        <span aria-hidden="true">+</span>
+                                        <span>{{ item.available_stock < 1 ? 'Out of stock' : 'Add to cart' }}</span>
+                                    </button>
+                                </template>
+                            </div>
+
+                            <div
+                                v-if="nursery?.phone && canOrderOnline"
+                                class="flex items-center justify-between border-t border-stone-100 pt-2.5 text-xs font-semibold text-stone-600"
+                            >
+                                <a
+                                    :href="`tel:${nursery.phone}`"
+                                    class="inline-flex items-center gap-1 text-stone-700 hover:text-emerald-900"
+                                ><span aria-hidden="true">📞</span>Call nursery</a>
+                                <a
+                                    :href="whatsappLink(nursery.phone, `Namaste, mujhe ${item.variety.name} ${item.type === 'plant' ? 'plant' : 'budwood'} ke baare mein jaankari chahiye.`)"
+                                    target="_blank"
+                                    rel="noopener"
+                                    class="inline-flex items-center gap-1 text-emerald-800 hover:text-emerald-950"
+                                    :aria-label="`WhatsApp par ${item.variety.name} ke baare mein poochhein`"
+                                ><span aria-hidden="true">💬</span>Ask on WhatsApp</a>
+                            </div>
+                            <div
+                                v-else-if="nursery?.phone"
+                                class="flex gap-2 border-t border-stone-100 pt-2.5"
+                            >
+                                <a
+                                    :href="`tel:${nursery.phone}`"
+                                    class="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl border border-emerald-800 px-3 text-xs font-bold text-emerald-900 transition hover:bg-emerald-50"
+                                >Call to book</a>
+                                <a
+                                    :href="whatsappLink(nursery.phone, `Namaste, mujhe ${item.variety.name} ${item.type === 'plant' ? 'plant' : 'budwood'} ke baare mein jaankari chahiye.`)"
+                                    target="_blank"
+                                    rel="noopener"
+                                    class="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#25d366] px-3 text-xs font-bold text-white"
+                                    :aria-label="`WhatsApp par ${item.variety.name} ke baare mein poochhein`"
+                                ><span aria-hidden="true">💬</span>WhatsApp</a>
+                            </div>
                         </div>
                     </div>
                 </article>
@@ -746,8 +1208,477 @@
             </figure>
         </div>
 
+        <div
+            v-if="cartOpen"
+            class="fixed inset-0 z-50 flex justify-end bg-stone-950/50 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Shopping cart and checkout"
+            @click.self="closeCartDrawer"
+        >
+            <aside class="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+                <header class="flex items-center justify-between gap-3 border-b border-stone-200 px-5 py-4">
+                    <div>
+                        <h2 class="text-lg font-extrabold text-stone-950">
+                            {{
+                                drawerView === 'cart' ? 'Your Cart'
+                                : drawerView === 'auth' ? (authMode === 'login' ? 'Sign In' : 'Create Account')
+                                : drawerView === 'checkout' ? 'Checkout'
+                                : drawerView === 'orders' ? 'My Orders'
+                                : 'Order Confirmed'
+                            }}
+                        </h2>
+                        <p class="text-xs text-stone-600">
+                            {{ customerUser ? `${customerUser.name} · ${customerUser.phone ?? customerUser.email}` : nursery?.name }}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        class="grid size-10 place-items-center rounded-xl border border-stone-300 text-xl font-bold text-stone-700"
+                        aria-label="Close cart"
+                        @click="closeCartDrawer"
+                    >×</button>
+                </header>
+
+                <div class="flex-1 overflow-y-auto px-5 py-4">
+                    <div
+                        v-if="cartError"
+                        class="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-900"
+                        role="alert"
+                    >{{ cartError }}</div>
+
+                    <template v-if="drawerView === 'cart'">
+                        <div
+                            v-if="!cart || cart.items.length === 0"
+                            class="grid justify-items-center gap-3 py-14 text-center"
+                        >
+                            <span class="grid size-16 place-items-center rounded-full bg-emerald-50 text-3xl" aria-hidden="true">🛒</span>
+                            <div>
+                                <p class="font-bold text-stone-900">Aapka cart abhi khali hai</p>
+                                <p class="mt-1 text-sm text-stone-600">Catalogue se plants ya budwood add karein.</p>
+                            </div>
+                        </div>
+                        <ul v-else class="grid gap-3">
+                            <li
+                                v-for="entry in cart.items"
+                                :key="entry.id"
+                                class="grid gap-2.5 rounded-2xl border p-3.5"
+                                :class="entry.is_available ? 'border-stone-200 bg-white' : 'border-red-300 bg-red-50/50'"
+                            >
+                                <div class="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p class="font-bold text-stone-950">{{ entry.variety_name }}</p>
+                                        <p class="text-xs text-stone-600 capitalize">
+                                            {{ entry.fruit_type }} · {{ entry.type === 'plant' ? `${entry.age_label} plant` : 'Budwood stick' }}
+                                        </p>
+                                        <p class="mt-1 text-xs font-semibold text-emerald-900">₹{{ formatInr(entry.unit_price) }} / {{ entry.unit }}</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        :disabled="cartBusy"
+                                        class="text-xs font-bold text-red-700 underline"
+                                        @click="removeCartItem(entry)"
+                                    >Remove</button>
+                                </div>
+                                <p
+                                    v-if="!entry.is_available"
+                                    class="text-xs font-semibold text-red-800"
+                                >Available stock sirf {{ entry.available_stock }} hai. Quantity kam karein ya remove karein.</p>
+                                <div class="flex items-center justify-between gap-3 pt-1">
+                                    <div class="flex items-center gap-1 rounded-xl border border-stone-300 p-1">
+                                        <button
+                                            type="button"
+                                            :disabled="cartBusy"
+                                            class="grid size-8 place-items-center rounded-lg bg-stone-100 font-bold"
+                                            aria-label="Decrease quantity"
+                                            @click="updateCartQuantity(entry, entry.quantity - 1)"
+                                        >−</button>
+                                        <span class="min-w-8 text-center text-sm font-bold">{{ entry.quantity }}</span>
+                                        <button
+                                            type="button"
+                                            :disabled="cartBusy || entry.quantity >= entry.available_stock"
+                                            class="grid size-8 place-items-center rounded-lg bg-stone-100 font-bold disabled:opacity-40"
+                                            aria-label="Increase quantity"
+                                            @click="updateCartQuantity(entry, entry.quantity + 1)"
+                                        >+</button>
+                                    </div>
+                                    <p class="font-extrabold text-stone-950">₹{{ formatInr(entry.line_total) }}</p>
+                                </div>
+                            </li>
+                        </ul>
+                    </template>
+
+                    <div
+                        v-else-if="drawerView === 'auth'"
+                        class="grid gap-4"
+                    >
+                        <p class="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-950">
+                            {{ pendingAuthAction === 'checkout' ? 'Order place karne ke liye apne customer account se sign in karein ya naya account banayein. Aapka cart safe rahega!' : 'Apne orders dekhne ke liye sign in karein.' }}
+                        </p>
+                        <div class="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
+                            <button
+                                type="button"
+                                class="min-h-10 rounded-lg text-sm font-bold transition"
+                                :class="authMode === 'login' ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-600'"
+                                @click="authMode = 'login'; cartError = ''"
+                            >Sign In</button>
+                            <button
+                                type="button"
+                                class="min-h-10 rounded-lg text-sm font-bold transition"
+                                :class="authMode === 'register' ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-600'"
+                                @click="authMode = 'register'; cartError = ''"
+                            >Create Account</button>
+                        </div>
+
+                        <form
+                            v-if="authMode === 'login'"
+                            id="customer-login-form"
+                            class="grid gap-3"
+                            @submit.prevent="loginCustomer"
+                        >
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Phone number ya Email *
+                                <input
+                                    v-model="loginForm.login"
+                                    type="text"
+                                    required
+                                    autocomplete="username"
+                                    placeholder="10 digit phone ya email"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Password *
+                                <input
+                                    v-model="loginForm.password"
+                                    type="password"
+                                    required
+                                    autocomplete="current-password"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                        </form>
+
+                        <form
+                            v-else
+                            id="customer-register-form"
+                            class="grid gap-3"
+                            @submit.prevent="registerCustomer"
+                        >
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Poora naam *
+                                <input
+                                    v-model="registerForm.name"
+                                    type="text"
+                                    required
+                                    maxlength="255"
+                                    placeholder="Jaise: Ramesh Thakur"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Phone number *
+                                <input
+                                    v-model="registerForm.phone"
+                                    type="tel"
+                                    required
+                                    maxlength="30"
+                                    placeholder="10 digit mobile number"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Email (optional)
+                                <input
+                                    v-model="registerForm.email"
+                                    type="email"
+                                    maxlength="255"
+                                    placeholder="name@example.com"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Password (min 6 characters) *
+                                <input
+                                    v-model="registerForm.password"
+                                    type="password"
+                                    required
+                                    minlength="6"
+                                    autocomplete="new-password"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                Confirm password *
+                                <input
+                                    v-model="registerForm.password_confirmation"
+                                    type="password"
+                                    required
+                                    minlength="6"
+                                    autocomplete="new-password"
+                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                >
+                            </label>
+                        </form>
+                    </div>
+
+                    <form
+                        v-else-if="drawerView === 'checkout'"
+                        id="public-checkout-form"
+                        class="grid gap-4"
+                        @submit.prevent="submitCheckout"
+                    >
+                        <label class="grid gap-1 text-xs font-bold text-stone-800">
+                            Aapka naam *
+                            <input
+                                v-model="checkoutForm.customer_name"
+                                type="text"
+                                required
+                                maxlength="255"
+                                placeholder="Jaise: Ramesh Thakur"
+                                class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                            >
+                        </label>
+                        <label class="grid gap-1 text-xs font-bold text-stone-800">
+                            Phone / WhatsApp number *
+                            <input
+                                v-model="checkoutForm.customer_phone"
+                                type="tel"
+                                required
+                                maxlength="30"
+                                placeholder="10 digit mobile number"
+                                class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                            >
+                        </label>
+
+                        <div class="grid gap-2">
+                            <p class="text-xs font-bold text-stone-800">Order kaise lena hai? *</p>
+                            <div class="grid gap-2 sm:grid-cols-2">
+                                <button
+                                    v-if="nursery?.pickup_enabled"
+                                    type="button"
+                                    class="grid gap-0.5 rounded-xl border p-3 text-left transition"
+                                    :class="checkoutForm.fulfillment_type === 'pickup' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300 bg-white'"
+                                    @click="checkoutForm.fulfillment_type = 'pickup'"
+                                >
+                                    <span class="text-sm font-bold text-stone-950">Self-Pickup</span>
+                                    <span class="text-xs text-stone-600">Nursery se lena · Free</span>
+                                </button>
+                                <button
+                                    v-if="nursery?.delivery_enabled"
+                                    type="button"
+                                    class="grid gap-0.5 rounded-xl border p-3 text-left transition"
+                                    :class="checkoutForm.fulfillment_type === 'delivery' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300 bg-white'"
+                                    @click="checkoutForm.fulfillment_type = 'delivery'"
+                                >
+                                    <span class="text-sm font-bold text-stone-950">Home Delivery</span>
+                                    <span class="text-xs text-stone-600">{{ Number(nursery.delivery_fee) > 0 ? `₹${formatInr(nursery.delivery_fee)} delivery fee` : 'Free delivery' }}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <label
+                            v-if="checkoutForm.fulfillment_type === 'delivery'"
+                            class="grid gap-1 text-xs font-bold text-stone-800"
+                        >
+                            Delivery address *
+                            <textarea
+                                v-model="checkoutForm.shipping_address"
+                                rows="3"
+                                required
+                                maxlength="1000"
+                                placeholder="Gaon/City, Tehsil, District, Pincode aur landmark"
+                                class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"
+                            ></textarea>
+                        </label>
+
+                        <label class="grid gap-1 text-xs font-bold text-stone-800">
+                            Preferred date (optional)
+                            <input
+                                v-model="checkoutForm.expected_delivery_date"
+                                type="date"
+                                class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                            >
+                        </label>
+
+                        <label class="grid gap-1 text-xs font-bold text-stone-800">
+                            Notes (optional)
+                            <textarea
+                                v-model="checkoutForm.requirement_notes"
+                                rows="2"
+                                maxlength="2000"
+                                placeholder="Koi special requirement"
+                                class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"
+                            ></textarea>
+                        </label>
+
+                        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-3.5 text-sm">
+                            <p class="text-xs font-bold uppercase tracking-wide text-stone-500">Payment Method</p>
+                            <p class="mt-1 font-bold text-stone-950">
+                                {{ checkoutForm.fulfillment_type === 'pickup' ? 'Pay at Nursery (Cash / UPI)' : 'Cash on Delivery (COD)' }}
+                            </p>
+                        </div>
+
+                        <div class="grid gap-1.5 rounded-2xl bg-emerald-50 p-4 text-sm">
+                            <div class="flex justify-between text-stone-700">
+                                <span>Items subtotal</span>
+                                <span>₹{{ formatInr(cart?.subtotal ?? 0) }}</span>
+                            </div>
+                            <div class="flex justify-between text-stone-700">
+                                <span>Delivery fee</span>
+                                <span>{{ checkoutDeliveryFee > 0 ? `₹${formatInr(checkoutDeliveryFee)}` : 'Free' }}</span>
+                            </div>
+                            <div class="flex justify-between border-t border-emerald-200 pt-2 text-base font-extrabold text-emerald-950">
+                                <span>Total payable</span>
+                                <span>₹{{ formatInr(checkoutTotal) }}</span>
+                            </div>
+                        </div>
+                    </form>
+
+                    <div
+                        v-else-if="drawerView === 'success' && placedOrder"
+                        class="grid gap-4 py-4"
+                    >
+                        <div class="rounded-2xl bg-emerald-50 p-5 text-center">
+                            <span class="mx-auto grid size-14 place-items-center rounded-full bg-emerald-800 text-2xl text-white" aria-hidden="true">✓</span>
+                            <h3 class="mt-3 text-xl font-extrabold text-emerald-950">Order Confirm Ho Gaya!</h3>
+                            <p class="mt-1 text-sm text-emerald-900">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                        </div>
+                        <div class="grid gap-2 rounded-2xl border border-stone-200 p-4 text-sm">
+                            <p><b>Status:</b> <span class="capitalize">{{ placedOrder.status }}</span> (Stock reserve ho chuka hai)</p>
+                            <p><b>Fulfillment:</b> {{ placedOrder.fulfillment_type === 'pickup' ? 'Self-Pickup from Nursery' : 'Home Delivery' }}</p>
+                            <p v-if="placedOrder.shipping_address"><b>Address:</b> {{ placedOrder.shipping_address }}</p>
+                            <p><b>Total:</b> ₹{{ formatInr(placedOrder.total) }} ({{ placedOrder.payment_method?.toUpperCase() }})</p>
+                        </div>
+                        <ul v-if="placedOrder.lines?.length" class="grid gap-1.5 rounded-2xl border border-stone-200 p-4 text-sm text-stone-700">
+                            <li v-for="line in placedOrder.lines" :key="line.id" class="flex justify-between gap-2">
+                                <span>{{ line.item_description }} × {{ line.quantity }}</span>
+                                <b>₹{{ formatInr(line.line_total) }}</b>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <div
+                        v-else-if="drawerView === 'orders'"
+                        class="grid gap-3"
+                    >
+                        <div class="flex items-center justify-between rounded-xl bg-stone-50 px-3.5 py-2.5 text-xs">
+                            <span class="text-stone-600">Signed in as <b>{{ customerUser?.name }}</b></span>
+                            <button
+                                type="button"
+                                :disabled="cartBusy"
+                                class="font-bold text-red-700 underline"
+                                @click="logoutCustomer"
+                            >Sign out</button>
+                        </div>
+                        <div v-if="ordersLoading" class="py-10 text-center text-sm text-stone-600">Orders load ho rahe hain…</div>
+                        <div v-else-if="myOrders.length === 0" class="py-10 text-center text-sm text-stone-600">Abhi aapka koi order nahi hai.</div>
+                        <ul v-else class="grid gap-3">
+                            <li
+                                v-for="order in myOrders"
+                                :key="order.id"
+                                class="grid gap-2 rounded-2xl border border-stone-200 p-3.5 text-sm"
+                            >
+                                <div class="flex items-start justify-between gap-2">
+                                    <div>
+                                        <p class="font-bold text-stone-950">{{ order.order_number ?? `#${order.id}` }}</p>
+                                        <p class="text-xs text-stone-600">
+                                            {{ order.nursery?.name ?? nursery?.name }} · {{ order.booking_date }}
+                                        </p>
+                                    </div>
+                                    <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold capitalize text-emerald-900">{{ order.status }}</span>
+                                </div>
+                                <ul v-if="order.lines?.length" class="grid gap-1 text-xs text-stone-600">
+                                    <li v-for="line in order.lines" :key="line.id">
+                                        {{ line.item_description }} × {{ line.quantity }}
+                                    </li>
+                                </ul>
+                                <div class="flex items-center justify-between border-t border-stone-100 pt-2 text-xs">
+                                    <span class="capitalize text-stone-600">
+                                        {{ order.fulfillment_type === 'delivery' ? 'Home Delivery' : 'Self-Pickup' }} · {{ order.payment_status }}
+                                    </span>
+                                    <b class="text-sm text-stone-950">₹{{ formatInr(order.total) }}</b>
+                                </div>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+
+                <footer class="border-t border-stone-200 bg-stone-50 px-5 py-4">
+                    <div v-if="drawerView === 'cart' && cart && cart.items.length > 0" class="grid gap-3">
+                        <div class="flex items-center justify-between text-sm">
+                            <span class="font-semibold text-stone-700">Subtotal ({{ cart.items_count }} items)</span>
+                            <b class="text-lg font-extrabold text-stone-950">₹{{ formatInr(cart.subtotal) }}</b>
+                        </div>
+                        <button
+                            type="button"
+                            :disabled="cartBusy || cart.has_unavailable_items || !canOrderOnline"
+                            class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-40"
+                            @click="openCartDrawer('checkout')"
+                        >{{ customerUser ? 'Proceed to checkout' : 'Sign in & Checkout' }}</button>
+                    </div>
+                    <div v-else-if="drawerView === 'auth'" class="flex gap-2">
+                        <button
+                            v-if="(cart?.items_count ?? 0) > 0"
+                            type="button"
+                            :disabled="cartBusy"
+                            class="min-h-12 rounded-xl border border-stone-300 px-4 text-sm font-bold text-stone-800"
+                            @click="openCartDrawer('cart')"
+                        >Back</button>
+                        <button
+                            type="submit"
+                            :form="authMode === 'login' ? 'customer-login-form' : 'customer-register-form'"
+                            :disabled="cartBusy"
+                            class="min-h-12 flex-1 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50"
+                        >{{ cartBusy ? 'Please wait…' : authMode === 'login' ? 'Sign in & Continue' : 'Create account & Continue' }}</button>
+                    </div>
+                    <div v-else-if="drawerView === 'checkout'" class="flex gap-2">
+                        <button
+                            type="button"
+                            :disabled="cartBusy"
+                            class="min-h-12 rounded-xl border border-stone-300 px-4 text-sm font-bold text-stone-800"
+                            @click="openCartDrawer('cart')"
+                        >Back</button>
+                        <button
+                            type="submit"
+                            form="public-checkout-form"
+                            :disabled="cartBusy"
+                            class="min-h-12 flex-1 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50"
+                        >{{ cartBusy ? 'Placing order…' : `Place order · ₹${formatInr(checkoutTotal)}` }}</button>
+                    </div>
+                    <div v-else-if="drawerView === 'success'" class="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            class="min-h-12 rounded-xl border border-stone-300 px-4 text-sm font-bold text-stone-800"
+                            @click="openCartDrawer('orders')"
+                        >My Orders</button>
+                        <button
+                            type="button"
+                            class="min-h-12 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white"
+                            @click="closeCartDrawer"
+                        >Keep shopping</button>
+                    </div>
+                    <button
+                        v-else-if="drawerView === 'orders'"
+                        type="button"
+                        class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white"
+                        @click="closeCartDrawer"
+                    >Back to shop</button>
+                </footer>
+            </aside>
+        </div>
+
+        <button
+            v-if="canOrderOnline && (cart?.items_count ?? 0) > 0"
+            type="button"
+            class="fixed inset-x-4 bottom-4 z-30 flex min-h-14 items-center justify-between rounded-2xl bg-emerald-800 px-5 font-bold text-white shadow-xl ring-4 ring-white sm:hidden"
+            @click="openCartDrawer('cart')"
+        >
+            <span>🛒 {{ cart?.items_count }} item(s) in cart</span>
+            <span>₹{{ formatInr(cart?.subtotal ?? 0) }} · View</span>
+        </button>
         <a
-            v-if="nursery?.phone"
+            v-else-if="nursery?.phone"
             :href="`tel:${nursery.phone}`"
             class="fixed inset-x-4 bottom-4 z-30 flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-emerald-800 px-5 font-bold text-white shadow-xl ring-4 ring-white sm:hidden"
         >Call {{ nursery.name }}<span aria-hidden="true">·</span>{{ nursery.phone }}</a>
