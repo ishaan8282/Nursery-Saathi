@@ -8,12 +8,15 @@ use App\Models\Nursery;
 use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
 use App\Models\Variety;
+use App\Services\CheckoutDiscountService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class PublicMarketplaceController extends Controller
 {
+    public function __construct(public CheckoutDiscountService $discountService) {}
+
     public function index(Request $request): JsonResponse
     {
         $type = $request->string('type')->trim()->toString();
@@ -54,6 +57,7 @@ class PublicMarketplaceController extends Controller
                 'delivery_enabled' => $nursery->delivery_enabled,
                 'delivery_fee' => number_format((float) $nursery->delivery_fee, 2, '.', ''),
                 'razorpay_enabled' => $nursery->razorpay_enabled && $nursery->razorpay_key_id !== null && $nursery->razorpay_key_secret !== null,
+                'offers' => $this->discountService->publicNurseryOffers($nursery),
                 'live_items_count' => (int) ($nurseryCounts[$nursery->id] ?? 0),
             ])
             ->values();

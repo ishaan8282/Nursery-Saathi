@@ -14,7 +14,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     interface Booking {
         id: number; order_number: string | null; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
         requirement_notes: string | null; status: 'new' | 'confirmed' | 'pending_payment' | 'delivered' | 'cancelled'; source: string;
-        fulfillment_type: 'pickup' | 'delivery' | null; delivery_fee: string; shipping_address: string | null;
+        fulfillment_type: 'pickup' | 'delivery' | null; delivery_fee: string; discount_amount?: string; discount_type?: string | null; coupon_code?: string | null; shipping_address: string | null;
         payment_method: string | null; payment_status: string; total: string; paid: string; refunded?: string; due: string;
         customer: { id: number; name: string; phone: string }; lines: BookingLine[]; payments?: Payment[];
     }
@@ -34,6 +34,14 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         online_orders_enabled: boolean; cod_enabled: boolean; pickup_enabled: boolean; delivery_enabled: boolean;
         delivery_fee: string; razorpay_enabled: boolean; razorpay_key_id: string | null;
         has_razorpay_key_secret: boolean; has_razorpay_webhook_secret: boolean; webhook_url?: string;
+        welcome_discount_enabled?: boolean; welcome_discount_percent?: string;
+        welcome_discount_max_amount?: string | null; welcome_discount_min_order?: string;
+    }
+    interface CouponEntry {
+        id: number; code: string; title: string | null; discount_type: 'percent' | 'fixed';
+        discount_value: string; max_discount_amount: string | null; min_order_amount: string;
+        usage_limit: number | null; per_user_limit: number | null; used_count: number;
+        starts_at: string | null; expires_at: string | null; is_active: boolean; offer_label: string;
     }
     interface Page<T> { data: T[]; links: { next: string | null; prev: string | null }; meta: { current_page: number; last_page: number; total: number } }
     interface Report {
@@ -157,6 +165,25 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         has_razorpay_key_secret: false,
         has_razorpay_webhook_secret: false,
         webhook_url: '',
+        welcome_discount_enabled: false,
+        welcome_discount_percent: 10,
+        welcome_discount_max_amount: 200 as number | null,
+        welcome_discount_min_order: 0,
+    });
+    const coupons = ref<CouponEntry[]>([]);
+    const couponFormOpen = ref(false);
+    const editingCouponId = ref<number | null>(null);
+    const couponForm = reactive({
+        code: '',
+        title: '',
+        discount_type: 'percent' as 'percent' | 'fixed',
+        discount_value: 10,
+        max_discount_amount: 200 as number | null,
+        min_order_amount: 0,
+        usage_limit: null as number | null,
+        per_user_limit: 1 as number | null,
+        expires_at: '',
+        is_active: true,
     });
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestLoad = 0;
@@ -705,6 +732,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             storeSettingsForm.has_razorpay_key_secret = s.has_razorpay_key_secret;
             storeSettingsForm.has_razorpay_webhook_secret = s.has_razorpay_webhook_secret;
             storeSettingsForm.webhook_url = s.webhook_url ?? '';
+            storeSettingsForm.welcome_discount_enabled = Boolean(s.welcome_discount_enabled);
+            storeSettingsForm.welcome_discount_percent = Number(s.welcome_discount_percent ?? 10);
+            storeSettingsForm.welcome_discount_max_amount = s.welcome_discount_max_amount !== null && s.welcome_discount_max_amount !== undefined ? Number(s.welcome_discount_max_amount) : null;
+            storeSettingsForm.welcome_discount_min_order = Number(s.welcome_discount_min_order ?? 0);
             storeSettingsLoaded.value = true;
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Store settings load nahi hui.';
@@ -729,6 +760,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     razorpay_key_id: storeSettingsForm.razorpay_key_id || null,
                     razorpay_key_secret: storeSettingsForm.razorpay_key_secret || null,
                     razorpay_webhook_secret: storeSettingsForm.razorpay_webhook_secret || null,
+                    welcome_discount_enabled: storeSettingsForm.welcome_discount_enabled,
+                    welcome_discount_percent: storeSettingsForm.welcome_discount_percent,
+                    welcome_discount_max_amount: storeSettingsForm.welcome_discount_max_amount || null,
+                    welcome_discount_min_order: storeSettingsForm.welcome_discount_min_order || 0,
                 }),
             });
             storeSettingsForm.has_razorpay_key_secret = response.data.has_razorpay_key_secret;
@@ -738,6 +773,118 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             showSuccess('Store settings save ho gayi.');
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Store settings save nahi hui.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    async function loadCoupons(): Promise<void> {
+        try {
+            const response = await request<{ data: CouponEntry[] }>('/api/coupons');
+            coupons.value = response.data;
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Coupons load nahi hue.';
+        }
+    }
+
+    function openCouponForm(entry?: CouponEntry): void {
+        couponFormOpen.value = true;
+        if (entry) {
+            editingCouponId.value = entry.id;
+            couponForm.code = entry.code;
+            couponForm.title = entry.title ?? '';
+            couponForm.discount_type = entry.discount_type;
+            couponForm.discount_value = Number(entry.discount_value);
+            couponForm.max_discount_amount = entry.max_discount_amount !== null ? Number(entry.max_discount_amount) : null;
+            couponForm.min_order_amount = Number(entry.min_order_amount);
+            couponForm.usage_limit = entry.usage_limit;
+            couponForm.per_user_limit = entry.per_user_limit;
+            couponForm.expires_at = entry.expires_at ?? '';
+            couponForm.is_active = entry.is_active;
+        } else {
+            editingCouponId.value = null;
+            couponForm.code = '';
+            couponForm.title = '';
+            couponForm.discount_type = 'percent';
+            couponForm.discount_value = 10;
+            couponForm.max_discount_amount = 200;
+            couponForm.min_order_amount = 0;
+            couponForm.usage_limit = null;
+            couponForm.per_user_limit = 1;
+            couponForm.expires_at = '';
+            couponForm.is_active = true;
+        }
+    }
+
+    async function saveCoupon(): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            const body = JSON.stringify({
+                code: couponForm.code.trim().toUpperCase(),
+                title: couponForm.title.trim() || null,
+                discount_type: couponForm.discount_type,
+                discount_value: couponForm.discount_value,
+                max_discount_amount: couponForm.discount_type === 'percent' ? (couponForm.max_discount_amount || null) : null,
+                min_order_amount: couponForm.min_order_amount || 0,
+                usage_limit: couponForm.usage_limit || null,
+                per_user_limit: couponForm.per_user_limit || null,
+                expires_at: couponForm.expires_at || null,
+                is_active: couponForm.is_active,
+            });
+            if (editingCouponId.value !== null) {
+                await request(`/api/coupons/${editingCouponId.value}`, { method: 'PATCH', body });
+                showSuccess('Coupon update ho gaya.');
+            } else {
+                await request('/api/coupons', { method: 'POST', body });
+                showSuccess('Naya coupon ban gaya!');
+            }
+            couponFormOpen.value = false;
+            await loadCoupons();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Coupon save nahi hua.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    async function toggleCouponActive(entry: CouponEntry): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/coupons/${entry.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    code: entry.code,
+                    title: entry.title,
+                    discount_type: entry.discount_type,
+                    discount_value: Number(entry.discount_value),
+                    max_discount_amount: entry.max_discount_amount !== null ? Number(entry.max_discount_amount) : null,
+                    min_order_amount: Number(entry.min_order_amount),
+                    usage_limit: entry.usage_limit,
+                    per_user_limit: entry.per_user_limit,
+                    expires_at: entry.expires_at,
+                    is_active: !entry.is_active,
+                }),
+            });
+            await loadCoupons();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Coupon status update nahi hua.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    async function deleteCoupon(entry: CouponEntry): Promise<void> {
+        if (!window.confirm(`Coupon "${entry.code}" delete karein?`)) return;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/coupons/${entry.id}`, { method: 'DELETE' });
+            showSuccess('Coupon delete ho gaya.');
+            await loadCoupons();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Coupon delete nahi hua.';
         } finally {
             saving.value = false;
         }
@@ -876,7 +1023,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
             else if (section.value === 'returns') await loadReturns();
             else if (section.value === 'reports') await loadReport(1);
-            else if (section.value === 'settings') await loadStoreSettings();
+            else if (section.value === 'settings') await Promise.all([loadStoreSettings(), loadCoupons()]);
             else {
                 window.history.replaceState({}, '', '/app/manager/stock');
                 currentPath.value = '/app/manager/stock';
@@ -1746,7 +1893,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                     >{{ line.item_description }} · {{ line.quantity }} × ₹{{ formatInr(line.rate) }}</li>
                                 </ul>
                                 <div class="grid grid-cols-3 gap-2 text-xs">
-                                    <div class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b></div>
+                                    <div class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b><span v-if="Number(booking.discount_amount ?? 0) > 0" class="block text-[11px] font-semibold text-emerald-800">-₹{{ formatInr(booking.discount_amount ?? 0) }} ({{ booking.coupon_code || 'Welcome' }})</span></div>
                                     <div class="rounded-lg bg-emerald-50 p-2">Paid<b class="mt-1 block">₹{{ formatInr(booking.paid) }}</b></div>
                                     <div class="rounded-lg bg-amber-50 p-2">
                                         {{ Number(booking.refunded ?? 0) > 0 ? 'Refunded' : 'Due' }}
@@ -2196,12 +2343,147 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </div>
                         </div>
 
+                        <div class="grid gap-3 rounded-2xl border border-stone-200 p-4">
+                            <p class="text-sm font-bold text-stone-950">Welcome Discount (New Registered Customers)</p>
+                            <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
+                                <input v-model="storeSettingsForm.welcome_discount_enabled" type="checkbox" class="size-5">
+                                Naye account ke 1st online order par Welcome Discount dein
+                            </label>
+                            <div v-if="storeSettingsForm.welcome_discount_enabled" class="grid gap-3 sm:grid-cols-3">
+                                <label class="grid gap-1 text-xs font-bold text-stone-700">
+                                    Discount %
+                                    <input
+                                        v-model.number="storeSettingsForm.welcome_discount_percent"
+                                        type="number"
+                                        min="1"
+                                        max="90"
+                                        step="1"
+                                        class="min-h-10 rounded-xl border border-stone-300 px-3 text-sm font-normal"
+                                    >
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-700">
+                                    Max cap (₹, optional)
+                                    <input
+                                        v-model.number="storeSettingsForm.welcome_discount_max_amount"
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        placeholder="200"
+                                        class="min-h-10 rounded-xl border border-stone-300 px-3 text-sm font-normal"
+                                    >
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-700">
+                                    Min order (₹)
+                                    <input
+                                        v-model.number="storeSettingsForm.welcome_discount_min_order"
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        class="min-h-10 rounded-xl border border-stone-300 px-3 text-sm font-normal"
+                                    >
+                                </label>
+                            </div>
+                        </div>
+
                         <button
                             type="submit"
                             :disabled="saving"
                             class="min-h-12 justify-self-start rounded-xl bg-emerald-800 px-6 font-bold text-white disabled:opacity-50"
                         >{{ saving ? 'Saving…' : 'Save store settings' }}</button>
                     </form>
+
+                    <section v-if="storeSettingsLoaded" class="grid max-w-2xl gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 class="text-lg font-bold text-stone-950">Coupon Codes (Signed-In Customers Only)</h2>
+                                <p class="text-xs text-stone-600">Buyers ko account banane aur repeat orders ke liye promo codes dein.</p>
+                            </div>
+                            <button
+                                type="button"
+                                class="min-h-10 rounded-xl bg-stone-900 px-4 text-xs font-bold text-white"
+                                @click="openCouponForm()"
+                            >+ Add coupon</button>
+                        </div>
+
+                        <form v-if="couponFormOpen" class="grid gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4" @submit.prevent="saveCoupon">
+                            <div class="grid gap-3 sm:grid-cols-2">
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Coupon Code *
+                                    <input v-model="couponForm.code" type="text" required maxlength="40" placeholder="e.g. APPLE15" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm uppercase">
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Offer Title (optional)
+                                    <input v-model="couponForm.title" type="text" maxlength="120" placeholder="Monsoon Special 15% Off" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                            </div>
+                            <div class="grid gap-3 sm:grid-cols-3">
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Discount Type
+                                    <select v-model="couponForm.discount_type" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                        <option value="percent">Percentage (%)</option>
+                                        <option value="fixed">Flat Amount (₹)</option>
+                                    </select>
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Value ({{ couponForm.discount_type === 'percent' ? '%' : '₹' }}) *
+                                    <input v-model.number="couponForm.discount_value" type="number" required min="1" :max="couponForm.discount_type === 'percent' ? 90 : 100000" step="1" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                                <label v-if="couponForm.discount_type === 'percent'" class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Max cap (₹, optional)
+                                    <input v-model.number="couponForm.max_discount_amount" type="number" min="1" step="1" placeholder="200" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                            </div>
+                            <div class="grid gap-3 sm:grid-cols-4">
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Min order (₹)
+                                    <input v-model.number="couponForm.min_order_amount" type="number" min="0" step="1" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Total uses limit
+                                    <input v-model.number="couponForm.usage_limit" type="number" min="1" placeholder="Unlimited" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Per-user limit
+                                    <input v-model.number="couponForm.per_user_limit" type="number" min="1" placeholder="1" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold text-stone-800">
+                                    Expiry date
+                                    <input v-model="couponForm.expires_at" type="date" class="min-h-10 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                                </label>
+                            </div>
+                            <label class="flex items-center gap-2 text-xs font-bold text-stone-800">
+                                <input v-model="couponForm.is_active" type="checkbox" class="size-4">
+                                Active (customers apply kar sakte hain)
+                            </label>
+                            <div class="flex gap-2">
+                                <button type="submit" :disabled="saving" class="min-h-10 rounded-xl bg-emerald-800 px-4 text-xs font-bold text-white disabled:opacity-50">{{ saving ? 'Saving…' : editingCouponId ? 'Update coupon' : 'Create coupon' }}</button>
+                                <button type="button" class="min-h-10 rounded-xl border border-stone-300 bg-white px-4 text-xs font-bold text-stone-700" @click="couponFormOpen = false">Cancel</button>
+                            </div>
+                        </form>
+
+                        <p v-if="coupons.length === 0" class="py-4 text-center text-xs text-stone-500">Abhi koi coupon code nahi banaya gaya hai.</p>
+                        <ul v-else class="grid gap-2.5">
+                            <li v-for="coupon in coupons" :key="coupon.id" class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 p-3.5 text-xs">
+                                <div class="grid gap-0.5">
+                                    <div class="flex items-center gap-2">
+                                        <span class="rounded-lg bg-stone-900 px-2.5 py-0.5 font-mono text-xs font-bold text-white">{{ coupon.code }}</span>
+                                        <span class="font-bold text-emerald-900">{{ coupon.offer_label }}</span>
+                                        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold" :class="coupon.is_active ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-200 text-stone-700'">{{ coupon.is_active ? 'Active' : 'Paused' }}</span>
+                                    </div>
+                                    <p class="text-stone-600">
+                                        <span v-if="coupon.title">{{ coupon.title }} · </span>
+                                        Min ₹{{ formatInr(coupon.min_order_amount) }} · Used {{ coupon.used_count }}{{ coupon.usage_limit ? ` / ${coupon.usage_limit}` : '' }}
+                                        <span v-if="coupon.expires_at"> · Exp {{ coupon.expires_at }}</span>
+                                    </p>
+                                </div>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button type="button" :disabled="saving" class="min-h-8 rounded-lg border border-stone-300 px-2.5 font-bold" @click="openCouponForm(coupon)">Edit</button>
+                                    <button type="button" :disabled="saving" class="min-h-8 rounded-lg border border-stone-300 px-2.5 font-bold" @click="toggleCouponActive(coupon)">{{ coupon.is_active ? 'Pause' : 'Activate' }}</button>
+                                    <button type="button" :disabled="saving" class="min-h-8 rounded-lg border border-red-200 px-2.5 font-bold text-red-700" @click="deleteCoupon(coupon)">Delete</button>
+                                </div>
+                            </li>
+                        </ul>
+                    </section>
                 </section>
             </main>
         </div>

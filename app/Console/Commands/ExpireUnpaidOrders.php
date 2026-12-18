@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\BookingLine;
 use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
+use App\Services\CheckoutDiscountService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -70,6 +71,8 @@ class ExpireUnpaidOrders extends Command
                         $item->save();
                     }
                 }
+
+                app(CheckoutDiscountService::class)->releaseBookingCoupon($booking);
 
                 $booking->update([
                     'status' => 'cancelled',

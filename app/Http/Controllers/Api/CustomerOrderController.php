@@ -8,6 +8,7 @@ use App\Models\Booking;
 use App\Models\BookingLine;
 use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
+use App\Services\CheckoutDiscountService;
 use App\Services\RazorpayGatewayService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -17,7 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerOrderController extends Controller
 {
-    public function __construct(public RazorpayGatewayService $razorpayGateway) {}
+    public function __construct(
+        public RazorpayGatewayService $razorpayGateway,
+        public CheckoutDiscountService $discountService,
+    ) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
@@ -149,6 +153,8 @@ class CustomerOrderController extends Controller
                     }
                 }
             }
+
+            $this->discountService->releaseBookingCoupon($lockedBooking);
 
             $lockedBooking->update(['status' => 'cancelled']);
 

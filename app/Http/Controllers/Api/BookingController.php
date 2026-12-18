@@ -14,6 +14,7 @@ use App\Models\BookingLine;
 use App\Models\BookingPayment;
 use App\Models\Customer;
 use App\Models\NurseryItem;
+use App\Services\CheckoutDiscountService;
 use App\Services\RazorpayGatewayService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -181,6 +182,8 @@ class BookingController extends Controller
                         $item->save();
                     }
                 }
+
+                app(CheckoutDiscountService::class)->releaseBookingCoupon($booking);
             }
 
             $booking->update([

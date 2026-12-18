@@ -40,6 +40,9 @@ interface CustomerOrder {
     source: string;
     fulfillment_type: 'pickup' | 'delivery' | null;
     delivery_fee: string;
+    discount_amount?: string;
+    discount_type?: 'welcome' | 'coupon' | null;
+    coupon_code?: string | null;
     shipping_address: string | null;
     payment_method: string | null;
     payment_status: string;
@@ -77,6 +80,18 @@ interface CustomerReturnRequest {
     items?: CustomerReturnItem[];
 }
 
+interface NurseryOfferSummary {
+    nursery_name: string;
+    nursery_slug: string;
+    welcome_discount: { enabled: boolean; label: string | null };
+    coupons: { code: string; title: string | null; label: string; min_order_amount: string }[];
+}
+
+interface CustomerOffersPayload {
+    welcome_eligible: boolean;
+    nurseries: NurseryOfferSummary[];
+}
+
 interface Page<T> {
     data: T[];
     meta: { current_page: number; last_page: number; total: number };
@@ -105,6 +120,7 @@ const successMessage = ref('');
 
 const user = ref<CustomerUser | null>(null);
 const stats = ref<CustomerStats | null>(null);
+const offers = ref<CustomerOffersPayload | null>(null);
 const recentOrders = ref<CustomerOrder[]>([]);
 
 // Auth forms (when visiting /account logged out)
@@ -214,14 +230,16 @@ async function loadAccount(): Promise<void> {
     loading.value = true;
     errorMessage.value = '';
     try {
-        const response = await request<{ data: { user: CustomerUser; stats: CustomerStats } }>('/api/customer/profile');
+        const response = await request<{ data: { user: CustomerUser; stats: CustomerStats; offers?: CustomerOffersPayload } }>('/api/customer/profile');
         user.value = response.data.user;
         stats.value = response.data.stats;
+        offers.value = response.data.offers ?? null;
         syncProfileForm(response.data.user);
         await loadSectionData();
     } catch {
         user.value = null;
         stats.value = null;
+        offers.value = null;
     } finally {
         loading.value = false;
     }
@@ -551,6 +569,42 @@ onBeforeUnmount(() => {
                         <article class="rounded-2xl border bg-white p-4 shadow-sm"><p class="text-xs text-stone-500">Total Spent</p><p class="mt-1 text-xl font-extrabold">₹{{ formatInr(stats.total_spent) }}</p></article>
                     </div>
 
+                    <section
+                        v-if="offers && (offers.welcome_eligible || offers.nurseries.length > 0)"
+                        class="grid gap-3 rounded-3xl border border-amber-200 bg-amber-50/70 p-5 shadow-sm"
+                    >
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 class="font-bold text-amber-950">🎁 Aapke Offers & Coupons</h2>
+                                <p class="text-xs text-amber-900">
+                                    {{ offers.welcome_eligible
+                                        ? 'Aapke 1st online order par Welcome Discount auto-apply hoga!'
+                                        : 'Niche diye gaye nursery coupon codes checkout par use karein.' }}
+                                </p>
+                            </div>
+                            <a href="/" class="rounded-xl bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white">Shop Nurseries →</a>
+                        </div>
+                        <div v-if="offers.nurseries.length > 0" class="grid gap-2.5 sm:grid-cols-2">
+                            <div
+                                v-for="entry in offers.nurseries"
+                                :key="entry.nursery_slug"
+                                class="grid gap-1.5 rounded-2xl border border-amber-200 bg-white p-3.5 text-xs"
+                            >
+                                <div class="flex items-center justify-between gap-2">
+                                    <a :href="`/n/${entry.nursery_slug}`" class="font-bold text-emerald-950 hover:underline">{{ entry.nursery_name }}</a>
+                                    <span v-if="offers.welcome_eligible && entry.welcome_discount.enabled && entry.welcome_discount.label" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">{{ entry.welcome_discount.label }}</span>
+                                </div>
+                                <div v-if="entry.coupons.length > 0" class="flex flex-wrap gap-1.5">
+                                    <span
+                                        v-for="coupon in entry.coupons"
+                                        :key="coupon.code"
+                                        class="rounded-lg border border-dashed border-emerald-400 bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-950"
+                                    >{{ coupon.code }} · {{ coupon.label }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
                     <div class="grid gap-4 lg:grid-cols-2">
                         <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
                             <div class="flex items-center justify-between">
@@ -634,6 +688,7 @@ onBeforeUnmount(() => {
                                 <div class="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-3 text-sm">
                                     <div class="flex flex-wrap gap-3 text-xs text-stone-600">
                                         <span>Total: <b class="text-stone-950">₹{{ formatInr(order.total) }}</b></span>
+                                        <span v-if="Number(order.discount_amount ?? 0) > 0" class="font-bold text-emerald-800">Saved: -₹{{ formatInr(order.discount_amount ?? 0) }} ({{ order.coupon_code || 'Welcome' }})</span>
                                         <span>Paid: <b class="text-emerald-900">₹{{ formatInr(order.paid) }}</b></span>
                                         <span v-if="Number(order.refunded ?? 0) > 0">Refunded: <b class="text-amber-900">₹{{ formatInr(order.refunded ?? 0) }}</b></span>
                                         <span>Due: <b>₹{{ formatInr(order.due) }}</b></span>

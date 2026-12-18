@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BookingController;
+use App\Http\Controllers\Api\CouponController;
 use App\Http\Controllers\Api\CustomerAuthController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\CustomerOrderController;
@@ -35,8 +36,10 @@ Route::middleware('web')->group(function (): void {
     Route::patch('public/nurseries/{slug}/cart/items/{cartItem}', [PublicCartController::class, 'updateItem'])->name('api.public.cart.items.update');
     Route::delete('public/nurseries/{slug}/cart/items/{cartItem}', [PublicCartController::class, 'removeItem'])->name('api.public.cart.items.destroy');
     Route::delete('public/nurseries/{slug}/cart', [PublicCartController::class, 'clear'])->name('api.public.cart.clear');
-    Route::middleware(['auth:sanctum', 'role:customer'])->post('public/nurseries/{slug}/checkout', [PublicCheckoutController::class, 'store'])->name('api.public.checkout.store');
-    Route::middleware(['auth:sanctum', 'role:customer'])->post('public/nurseries/{slug}/payments/razorpay/verify', [RazorpayPaymentController::class, 'verify'])->name('api.public.payments.razorpay.verify');
+    Route::post('public/nurseries/{slug}/checkout/preview', [PublicCheckoutController::class, 'preview'])->name('api.public.checkout.preview');
+    Route::post('public/nurseries/{slug}/checkout', [PublicCheckoutController::class, 'store'])->name('api.public.checkout.store');
+    Route::post('public/nurseries/{slug}/payments/razorpay/verify', [RazorpayPaymentController::class, 'verify'])->name('api.public.payments.razorpay.verify');
+    Route::post('public/nurseries/{slug}/orders/{bookingId}/razorpay/retry', [RazorpayPaymentController::class, 'publicRetry'])->name('api.public.orders.razorpay.retry');
 
     Route::middleware('throttle:login')->group(function (): void {
         Route::post('/login', [AuthController::class, 'login'])->name('api.login');
@@ -110,6 +113,7 @@ Route::middleware('web')->group(function (): void {
         Route::get('reports/sales', [SalesReportController::class, 'index'])->name('api.reports.sales.index');
         Route::get('store-settings', [StoreSettingsController::class, 'show'])->name('api.store-settings.show');
         Route::patch('store-settings', [StoreSettingsController::class, 'update'])->name('api.store-settings.update');
+        Route::apiResource('coupons', CouponController::class)->only(['index', 'store', 'update', 'destroy']);
     });
 });
 

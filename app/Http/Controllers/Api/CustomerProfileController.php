@@ -8,14 +8,18 @@ use App\Http\Requests\Customer\UpdateCustomerProfileRequest;
 use App\Http\Resources\UserResource;
 use App\Models\Booking;
 use App\Models\Customer;
+use App\Models\Nursery;
 use App\Models\Scopes\NurseryScope;
 use App\Models\User;
+use App\Services\CheckoutDiscountService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CustomerProfileController extends Controller
 {
+    public function __construct(public CheckoutDiscountService $discountService) {}
+
     public function show(Request $request): JsonResponse
     {
         /** @var User $user */
@@ -33,6 +37,27 @@ class CustomerProfileController extends Controller
         $nurseriesCount = Customer::withoutGlobalScope(NurseryScope::class)
             ->where('user_id', $user->id)
             ->count();
+        $welcomeEligible = ! $this->discountService->hasPriorOnlineOrder($user);
+        $nurseryOffers = Nursery::query()
+            ->where('is_active', true)
+            ->where('online_orders_enabled', true)
+            ->orderBy('name')
+            ->get()
+            ->map(function (Nursery $nursery): ?array {
+                $offers = $this->discountService->publicNurseryOffers($nursery);
+
+                if (! $offers['welcome_discount']['enabled'] && $offers['coupons'] === []) {
+                    return null;
+                }
+
+                return [
+                    'nursery_name' => $nursery->name,
+                    'nursery_slug' => $nursery->slug,
+                    ...$offers,
+                ];
+            })
+            ->filter()
+            ->values();
 
         return response()->json([
             'data' => [
@@ -43,6 +68,10 @@ class CustomerProfileController extends Controller
                     'delivered_orders_count' => $deliveredOrdersCount,
                     'total_spent' => number_format($totalSpent, 2, '.', ''),
                     'nurseries_count' => $nurseriesCount,
+                ],
+                'offers' => [
+                    'welcome_eligible' => $welcomeEligible,
+                    'nurseries' => $nurseryOffers,
                 ],
             ],
         ]);

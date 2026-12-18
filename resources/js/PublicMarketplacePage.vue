@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import PublicCheckoutPanel from './components/PublicCheckoutPanel.vue';
+import { createCheckoutFormState, type CheckoutPreviewData, type NurseryOffers } from './checkout';
 import { openRazorpayCheckout, type RazorpayCheckoutPayload } from './razorpay';
 
 interface NurserySummary {
@@ -14,6 +16,7 @@ interface NurserySummary {
     delivery_enabled: boolean;
     delivery_fee: string;
     razorpay_enabled?: boolean;
+    offers?: NurseryOffers;
     live_items_count?: number;
 }
 
@@ -74,6 +77,9 @@ interface PlacedOrder {
     status: string;
     fulfillment_type: 'pickup' | 'delivery' | null;
     delivery_fee: string;
+    discount_amount?: string;
+    discount_type?: 'welcome' | 'coupon' | null;
+    coupon_code?: string | null;
     shipping_address: string | null;
     payment_method: string | null;
     payment_status: string;
@@ -136,15 +142,9 @@ const switchNurseryCandidate = ref<MarketplaceItem | null>(null);
 
 const loginForm = reactive({ login: '', password: '' });
 const registerForm = reactive({ name: '', phone: '', email: '', password: '', password_confirmation: '' });
-const checkoutForm = reactive({
-    customer_name: '',
-    customer_phone: '',
-    fulfillment_type: 'pickup' as 'pickup' | 'delivery',
-    shipping_address: '',
-    expected_delivery_date: '',
-    requirement_notes: '',
-    payment_method: 'cod' as 'cod' | 'razorpay',
-});
+const checkoutForm = reactive(createCheckoutFormState());
+const checkoutPreview = ref<CheckoutPreviewData | null>(null);
+const previewLoading = ref(false);
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let latestRequest = 0;
@@ -152,10 +152,14 @@ let latestRequest = 0;
 const customerUser = computed(() => sessionUser.value?.role === 'customer' ? sessionUser.value : null);
 const activeStore = computed(() => cart.value?.store ?? nurseries.value.find((entry) => entry.slug === activeCartNursery.value?.slug) ?? null);
 const checkoutDeliveryFee = computed(() => {
+    if (checkoutPreview.value) return Number(checkoutPreview.value.delivery_fee);
     if (checkoutForm.fulfillment_type !== 'delivery') return 0;
     return Number(activeStore.value?.delivery_fee ?? 0);
 });
-const checkoutTotal = computed(() => Number(cart.value?.subtotal ?? 0) + checkoutDeliveryFee.value);
+const checkoutTotal = computed(() => {
+    if (checkoutPreview.value) return Number(checkoutPreview.value.total);
+    return Number(cart.value?.subtotal ?? 0) + checkoutDeliveryFee.value;
+});
 
 const fruitEmojis: Record<string, string> = {
     apple: '🍎', apricot: '🍑', cherry: '🍒', kiwi: '🥝', lemon: '🍋',
@@ -517,13 +521,63 @@ async function logoutCustomer(): Promise<void> {
     }
 }
 
+async function loadCheckoutPreview(couponCode?: string): Promise<void> {
+    if (!activeCartNursery.value) return;
+    if (typeof couponCode === 'string') {
+        checkoutForm.coupon_code = couponCode;
+    }
+    previewLoading.value = true;
+    try {
+        const response = await apiRequest<{ data: CheckoutPreviewData }>(
+            `/api/public/nurseries/${encodeURIComponent(activeCartNursery.value.slug)}/checkout/preview`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    fulfillment_type: checkoutForm.fulfillment_type,
+                    coupon_code: checkoutForm.coupon_code || null,
+                    create_account: !customerUser.value && checkoutForm.create_account,
+                }),
+            },
+        );
+        checkoutPreview.value = response.data;
+    } catch {
+        // Keep subtotal fallback on transient error.
+    } finally {
+        previewLoading.value = false;
+    }
+}
+
+function openAuthFromCheckout(mode: 'login' | 'register' = 'login'): void {
+    pendingAuthAction.value = 'checkout';
+    authMode.value = mode;
+    drawerView.value = 'auth';
+    if (mode === 'register') {
+        if (!registerForm.name.trim() && checkoutForm.customer_name.trim()) registerForm.name = checkoutForm.customer_name;
+        if (!registerForm.phone.trim() && checkoutForm.customer_phone.trim()) registerForm.phone = checkoutForm.customer_phone;
+        if (!registerForm.email.trim() && checkoutForm.customer_email.trim()) registerForm.email = checkoutForm.customer_email;
+    }
+}
+
+function openPostOrderRegistration(): void {
+    pendingAuthAction.value = 'orders';
+    authMode.value = 'register';
+    drawerView.value = 'auth';
+    if (!registerForm.name.trim() && checkoutForm.customer_name.trim()) registerForm.name = checkoutForm.customer_name;
+    if (!registerForm.phone.trim() && checkoutForm.customer_phone.trim()) registerForm.phone = checkoutForm.customer_phone;
+    if (!registerForm.email.trim() && checkoutForm.customer_email.trim()) registerForm.email = checkoutForm.customer_email;
+}
+
 async function continueAfterAuth(): Promise<void> {
     const nextAction = pendingAuthAction.value;
     pendingAuthAction.value = null;
 
     if (nextAction === 'checkout') {
         syncDefaultFulfillmentType();
+        checkoutForm.create_account = false;
+        checkoutForm.password = '';
+        checkoutForm.password_confirmation = '';
         drawerView.value = 'checkout';
+        void loadCheckoutPreview();
         return;
     }
 
@@ -540,17 +594,14 @@ async function continueAfterAuth(): Promise<void> {
 function openCartDrawer(view: 'cart' | 'auth' | 'checkout' | 'success' | 'orders' = 'cart'): void {
     syncDefaultFulfillmentType();
     cartError.value = '';
-    if (view === 'checkout' && !customerUser.value) {
-        pendingAuthAction.value = 'checkout';
-        authMode.value = 'login';
-        drawerView.value = 'auth';
-    } else if (view === 'orders' && !customerUser.value) {
+    if (view === 'orders' && !customerUser.value) {
         pendingAuthAction.value = 'orders';
         authMode.value = 'login';
         drawerView.value = 'auth';
     } else {
         drawerView.value = view;
-        if (view === 'orders') void loadMyOrders();
+        if (view === 'checkout') void loadCheckoutPreview();
+        else if (view === 'orders') void loadMyOrders();
     }
     cartOpen.value = true;
     document.body.style.overflow = 'hidden';
@@ -584,7 +635,7 @@ async function retryPlacedOrderPayment(): Promise<void> {
     cartError.value = '';
     try {
         const response = await apiRequest<{ data: PlacedOrder; razorpay: RazorpayCheckoutPayload }>(
-            `/api/customer/orders/${placedOrder.value.id}/razorpay/retry`,
+            `/api/public/nurseries/${encodeURIComponent(slug)}/orders/${placedOrder.value.id}/razorpay/retry`,
             { method: 'POST' },
         );
         await verifyAndConfirmMarketplaceRazorpay(slug, response.data.id, response.razorpay);
@@ -601,27 +652,40 @@ async function submitCheckout(): Promise<void> {
     cartBusy.value = true;
     cartError.value = '';
     try {
-        const payload = await apiRequest<{ data: PlacedOrder; razorpay?: RazorpayCheckoutPayload }>(
+        const payload = await apiRequest<{ data: PlacedOrder; user?: CustomerAccount; razorpay?: RazorpayCheckoutPayload }>(
             `/api/public/nurseries/${encodeURIComponent(nurserySlug)}/checkout`,
             {
                 method: 'POST',
                 body: JSON.stringify({
                     customer_name: checkoutForm.customer_name,
                     customer_phone: checkoutForm.customer_phone,
+                    customer_email: checkoutForm.customer_email || null,
                     fulfillment_type: checkoutForm.fulfillment_type,
                     shipping_address: checkoutForm.fulfillment_type === 'delivery' ? checkoutForm.shipping_address : null,
                     expected_delivery_date: checkoutForm.expected_delivery_date || null,
                     requirement_notes: checkoutForm.requirement_notes || null,
                     payment_method: checkoutForm.payment_method,
+                    coupon_code: checkoutForm.coupon_code || null,
+                    create_account: !customerUser.value && checkoutForm.create_account,
+                    password: !customerUser.value && checkoutForm.create_account ? checkoutForm.password : null,
+                    password_confirmation: !customerUser.value && checkoutForm.create_account ? checkoutForm.password_confirmation : null,
                 }),
             },
         );
+        if (payload.user) {
+            sessionUser.value = payload.user;
+        }
         placedOrder.value = { ...payload.data, nursery: payload.data.nursery ?? { id: 0, name: activeCartNursery.value.name, slug: nurserySlug, phone: null } };
         drawerView.value = 'success';
+        checkoutPreview.value = null;
         setStoredCartNursery(null);
         cart.value = null;
         checkoutForm.requirement_notes = '';
         checkoutForm.expected_delivery_date = '';
+        checkoutForm.coupon_code = '';
+        checkoutForm.create_account = false;
+        checkoutForm.password = '';
+        checkoutForm.password_confirmation = '';
         await loadMarketplace(currentPage.value);
 
         if (payload.razorpay) {
@@ -774,6 +838,10 @@ onBeforeUnmount(() => {
                             <p class="mt-1 text-[11px] font-semibold text-stone-500">
                                 {{ nursery.pickup_enabled ? 'Self-Pickup' : '' }}{{ nursery.pickup_enabled && nursery.delivery_enabled ? ' · ' : '' }}{{ nursery.delivery_enabled ? (Number(nursery.delivery_fee) > 0 ? `Delivery ₹${formatInr(nursery.delivery_fee)}` : 'Free Delivery') : '' }}
                             </p>
+                            <p
+                                v-if="nursery.offers?.welcome_discount?.enabled && nursery.offers?.welcome_discount?.label"
+                                class="mt-1 inline-flex w-fit rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                            >🎁 {{ nursery.offers.welcome_discount.label }}</p>
                         </div>
                         <div class="flex gap-2">
                             <button
@@ -1091,42 +1159,42 @@ onBeforeUnmount(() => {
                         </form>
                     </div>
 
-                    <form v-else-if="drawerView === 'checkout'" id="mp-checkout-form" class="grid gap-4" @submit.prevent="submitCheckout">
-                        <label class="grid gap-1 text-xs font-bold">Naam *<input v-model="checkoutForm.customer_name" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                        <label class="grid gap-1 text-xs font-bold">Phone *<input v-model="checkoutForm.customer_phone" type="tel" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                        <div class="grid gap-2 sm:grid-cols-2">
-                            <button v-if="activeStore?.pickup_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.fulfillment_type === 'pickup' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.fulfillment_type = 'pickup'">
-                                <b class="block text-sm">Self-Pickup</b><span class="text-xs text-stone-600">Free</span>
-                            </button>
-                            <button v-if="activeStore?.delivery_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.fulfillment_type === 'delivery' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.fulfillment_type = 'delivery'">
-                                <b class="block text-sm">Home Delivery</b><span class="text-xs text-stone-600">{{ Number(activeStore.delivery_fee) > 0 ? `₹${formatInr(activeStore.delivery_fee)}` : 'Free' }}</span>
-                            </button>
-                        </div>
-                        <label v-if="checkoutForm.fulfillment_type === 'delivery'" class="grid gap-1 text-xs font-bold">Delivery address *<textarea v-model="checkoutForm.shipping_address" required rows="3" class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"></textarea></label>
-                        <div class="grid gap-2">
-                            <p class="text-xs font-bold">Payment Method *</p>
-                            <div class="grid gap-2 sm:grid-cols-2">
-                                <button v-if="activeStore?.razorpay_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.payment_method === 'razorpay' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.payment_method = 'razorpay'">
-                                    <b class="block text-sm">Pay Online</b><span class="text-xs text-stone-600">UPI · Card · NetBanking</span>
-                                </button>
-                                <button v-if="activeStore?.cod_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.payment_method === 'cod' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.payment_method = 'cod'">
-                                    <b class="block text-sm">{{ checkoutForm.fulfillment_type === 'pickup' ? 'Pay at Nursery' : 'Cash on Delivery' }}</b><span class="text-xs text-stone-600">Cash / UPI on delivery</span>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="grid gap-1 rounded-2xl bg-emerald-50 p-4 text-sm">
-                            <div class="flex justify-between"><span>Subtotal</span><span>₹{{ formatInr(cart?.subtotal ?? 0) }}</span></div>
-                            <div class="flex justify-between"><span>Delivery fee</span><span>{{ checkoutDeliveryFee > 0 ? `₹${formatInr(checkoutDeliveryFee)}` : 'Free' }}</span></div>
-                            <div class="flex justify-between border-t border-emerald-200 pt-2 font-extrabold text-emerald-950"><span>Total</span><span>₹{{ formatInr(checkoutTotal) }}</span></div>
-                        </div>
-                    </form>
+                    <PublicCheckoutPanel
+                        v-else-if="drawerView === 'checkout'"
+                        form-id="mp-checkout-form"
+                        :form="checkoutForm"
+                        :store="activeStore"
+                        :subtotal="cart?.subtotal ?? 0"
+                        :is-logged-in="Boolean(customerUser)"
+                        :preview="checkoutPreview"
+                        :preview-loading="previewLoading"
+                        :show-schedule-fields="false"
+                        @submit="submitCheckout"
+                        @open-auth="openAuthFromCheckout"
+                        @refresh-preview="loadCheckoutPreview"
+                    />
 
                     <div v-else-if="drawerView === 'success' && placedOrder" class="grid gap-4 py-4">
                         <div class="rounded-2xl p-5 text-center" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-50' : 'bg-emerald-50'">
                             <span class="mx-auto grid size-14 place-items-center rounded-full text-2xl text-white" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-600' : 'bg-emerald-800'">{{ placedOrder.status === 'pending_payment' ? '⏳' : '✓' }}</span>
                             <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">{{ placedOrder.status === 'pending_payment' ? 'Payment Pending Hai' : 'Order Confirm Ho Gaya!' }}</h3>
                             <p class="mt-1 text-sm text-stone-700">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                            <p v-if="Number(placedOrder.discount_amount ?? 0) > 0" class="mt-1 text-xs font-bold text-emerald-800">
+                                🎉 Saved ₹{{ formatInr(placedOrder.discount_amount ?? 0) }} ({{ placedOrder.coupon_code || 'Welcome Off' }})
+                            </p>
                             <button v-if="placedOrder.status === 'pending_payment'" type="button" :disabled="cartBusy" class="mt-3 min-h-11 rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white" @click="retryPlacedOrderPayment">{{ cartBusy ? 'Opening Razorpay…' : 'Complete Online Payment' }}</button>
+                        </div>
+                        <div
+                            v-if="!customerUser"
+                            class="grid gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950"
+                        >
+                            <p class="font-extrabold">🎁 Is order ko save karein & agle order par coupons paayein!</p>
+                            <p class="text-amber-900">Sirf password set karke account banayein — aapka yeh order aur future discounts turant link ho jayenge.</p>
+                            <button
+                                type="button"
+                                class="justify-self-start rounded-xl bg-emerald-800 px-4 py-2 text-xs font-bold text-white"
+                                @click="openPostOrderRegistration"
+                            >Create Account Now</button>
                         </div>
                     </div>
 
@@ -1158,7 +1226,13 @@ onBeforeUnmount(() => {
                 <footer class="border-t border-stone-200 bg-stone-50 px-5 py-4">
                     <div v-if="drawerView === 'cart' && cart && cart.items.length > 0" class="grid gap-3">
                         <div class="flex justify-between text-sm"><span>Subtotal ({{ cart.items_count }} items)</span><b>₹{{ formatInr(cart.subtotal) }}</b></div>
-                        <button type="button" :disabled="cartBusy || cart.has_unavailable_items" class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-40" @click="openCartDrawer('checkout')">{{ customerUser ? 'Proceed to checkout' : 'Sign in & Checkout' }}</button>
+                        <button type="button" :disabled="cartBusy || cart.has_unavailable_items" class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-40" @click="openCartDrawer('checkout')">Proceed to checkout</button>
+                        <p
+                            v-if="!customerUser && (activeStore?.offers?.welcome_discount?.enabled || (activeStore?.offers?.coupons?.length ?? 0) > 0)"
+                            class="text-center text-[11px] font-semibold text-emerald-900"
+                        >
+                            🎁 Guest checkout available · Account par {{ activeStore?.offers?.welcome_discount?.label || 'coupons & discounts' }} paayein!
+                        </p>
                     </div>
                     <button v-else-if="drawerView === 'auth'" type="submit" :form="authMode === 'login' ? 'mp-login-form' : 'mp-register-form'" :disabled="cartBusy" class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white">{{ cartBusy ? 'Please wait…' : authMode === 'login' ? 'Sign in & Continue' : 'Create account & Continue' }}</button>
                     <button v-else-if="drawerView === 'checkout'" type="submit" form="mp-checkout-form" :disabled="cartBusy" class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white">{{ cartBusy ? 'Placing order…' : `Place order · ₹${formatInr(checkoutTotal)}` }}</button>

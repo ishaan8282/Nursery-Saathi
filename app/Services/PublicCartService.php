@@ -238,6 +238,7 @@ class PublicCartService
                 'delivery_enabled' => $nursery->delivery_enabled,
                 'delivery_fee' => number_format((float) $nursery->delivery_fee, 2, '.', ''),
                 'razorpay_enabled' => $nursery->razorpay_enabled && $nursery->razorpay_key_id !== null && $nursery->razorpay_key_secret !== null,
+                'offers' => app(CheckoutDiscountService::class)->publicNurseryOffers($nursery),
             ],
         ];
     }

@@ -26,7 +26,13 @@ class Booking extends Model
         'source',
         'fulfillment_type',
         'delivery_fee',
+        'subtotal',
+        'discount_amount',
+        'discount_type',
+        'coupon_id',
+        'coupon_code',
         'shipping_address',
+        'guest_email',
         'payment_method',
         'payment_status',
         'gateway_order_id',
@@ -38,6 +44,8 @@ class Booking extends Model
         'status' => 'new',
         'source' => 'manual',
         'delivery_fee' => '0.00',
+        'subtotal' => '0.00',
+        'discount_amount' => '0.00',
         'payment_status' => 'unpaid',
     ];
 
@@ -71,6 +79,11 @@ class Booking extends Model
         return $this->hasMany(ReturnRequest::class);
     }
 
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
     protected function casts(): array
     {
         return [
@@ -79,6 +92,8 @@ class Booking extends Model
             'delivered_at' => 'datetime',
             'expires_at' => 'datetime',
             'delivery_fee' => 'decimal:2',
+            'subtotal' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
             'total' => 'decimal:2',
         ];
     }

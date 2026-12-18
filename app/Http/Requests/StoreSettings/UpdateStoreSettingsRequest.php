@@ -29,6 +29,10 @@ class UpdateStoreSettingsRequest extends FormRequest
             'razorpay_key_id' => ['nullable', 'string', 'max:120'],
             'razorpay_key_secret' => ['nullable', 'string', 'max:255'],
             'razorpay_webhook_secret' => ['nullable', 'string', 'max:255'],
+            'welcome_discount_enabled' => ['sometimes', 'boolean'],
+            'welcome_discount_percent' => ['sometimes', 'numeric', 'min:1', 'max:90'],
+            'welcome_discount_max_amount' => ['nullable', 'numeric', 'min:1', 'max:100000'],
+            'welcome_discount_min_order' => ['sometimes', 'numeric', 'min:0', 'max:1000000'],
         ];
     }
 

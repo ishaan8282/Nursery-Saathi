@@ -28,11 +28,19 @@ class Nursery extends Model
         'razorpay_key_id',
         'razorpay_key_secret',
         'razorpay_webhook_secret',
+        'welcome_discount_enabled',
+        'welcome_discount_percent',
+        'welcome_discount_max_amount',
+        'welcome_discount_min_order',
     ];
 
     protected $hidden = [
         'razorpay_key_secret',
         'razorpay_webhook_secret',
+        'welcome_discount_enabled',
+        'welcome_discount_percent',
+        'welcome_discount_max_amount',
+        'welcome_discount_min_order',
     ];
 
     protected $attributes = [
@@ -43,6 +51,10 @@ class Nursery extends Model
         'delivery_enabled' => true,
         'delivery_fee' => '0.00',
         'razorpay_enabled' => false,
+        'welcome_discount_enabled' => false,
+        'welcome_discount_percent' => '10.00',
+        'welcome_discount_max_amount' => '200.00',
+        'welcome_discount_min_order' => '0.00',
     ];
 
     public function managers(): HasMany
@@ -68,6 +80,11 @@ class Nursery extends Model
     public function carts(): HasMany
     {
         return $this->hasMany(Cart::class);
+    }
+
+    public function coupons(): HasMany
+    {
+        return $this->hasMany(Coupon::class);
     }
 
     /**
@@ -118,6 +135,10 @@ class Nursery extends Model
             'razorpay_enabled' => 'boolean',
             'razorpay_key_secret' => 'encrypted',
             'razorpay_webhook_secret' => 'encrypted',
+            'welcome_discount_enabled' => 'boolean',
+            'welcome_discount_percent' => 'decimal:2',
+            'welcome_discount_max_amount' => 'decimal:2',
+            'welcome_discount_min_order' => 'decimal:2',
         ];
     }
 }

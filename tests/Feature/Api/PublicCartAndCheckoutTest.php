@@ -52,13 +52,16 @@ class PublicCartAndCheckoutTest extends TestCase
             ->assertJsonPath('data.items_count', 0);
     }
 
-    public function test_guest_checkout_requires_customer_authentication(): void
+    public function test_guest_can_checkout_without_authentication_and_cannot_use_member_coupons(): void
     {
-        [$nursery, $item] = $this->createSellableNurseryItem(['stock' => 10, 'price' => 100]);
+        [$nursery, $item] = $this->createSellableNurseryItem(
+            ['stock' => 10, 'price' => 100],
+            ['welcome_discount_enabled' => true, 'welcome_discount_percent' => 20],
+        );
 
         $this->postJson("/api/public/nurseries/{$nursery->slug}/cart/items", [
             'nursery_item_id' => $item->id,
-            'quantity' => 1,
+            'quantity' => 2,
         ])->assertCreated();
 
         $this->postJson("/api/public/nurseries/{$nursery->slug}/checkout", [
@@ -66,7 +69,23 @@ class PublicCartAndCheckoutTest extends TestCase
             'customer_phone' => '9876543210',
             'fulfillment_type' => 'pickup',
             'payment_method' => 'cod',
-        ])->assertUnauthorized();
+            'coupon_code' => 'ANYCODE',
+        ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['coupon_code']);
+
+        $this->postJson("/api/public/nurseries/{$nursery->slug}/checkout", [
+            'customer_name' => 'Guest User',
+            'customer_phone' => '9876543210',
+            'customer_email' => 'guest@example.test',
+            'fulfillment_type' => 'pickup',
+            'payment_method' => 'cod',
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'confirmed')
+            ->assertJsonPath('data.discount_amount', '0.00')
+            ->assertJsonPath('data.total', '200.00')
+            ->assertJsonPath('data.guest_email', 'guest@example.test');
     }
 
     public function test_guest_cart_merges_on_phone_registration_and_checkout_creates_linked_order(): void

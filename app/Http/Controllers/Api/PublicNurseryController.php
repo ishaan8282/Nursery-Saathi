@@ -7,11 +7,14 @@ use App\Http\Requests\Items\ListNurseryItemsRequest;
 use App\Http\Resources\PublicNurseryItemResource;
 use App\Models\Nursery;
 use App\Models\NurseryItem;
+use App\Services\CheckoutDiscountService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 
 class PublicNurseryController extends Controller
 {
+    public function __construct(public CheckoutDiscountService $discountService) {}
+
     public function show(ListNurseryItemsRequest $request, string $slug): JsonResponse
     {
         $filters = $request->validated();
@@ -65,6 +68,7 @@ class PublicNurseryController extends Controller
                     'delivery_enabled' => $nursery->delivery_enabled,
                     'delivery_fee' => number_format((float) $nursery->delivery_fee, 2, '.', ''),
                     'razorpay_enabled' => $nursery->razorpay_enabled && $nursery->razorpay_key_id !== null && $nursery->razorpay_key_secret !== null,
+                    'offers' => $this->discountService->publicNurseryOffers($nursery),
                 ],
                 'items' => PublicNurseryItemResource::collection($items->items())->resolve($request),
                 'filters' => [
