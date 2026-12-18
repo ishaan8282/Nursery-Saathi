@@ -190,7 +190,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 
     if (!response.ok) {
         const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
-        throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
+        throw new Error(validationMessage || payload?.message || 'Something went wrong. Please try again.');
     }
 
     return payload as T;
@@ -260,7 +260,7 @@ async function loadOrders(page = 1): Promise<void> {
             recentOrders.value = result.data.slice(0, 4);
         }
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Orders load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load orders.';
     }
 }
 
@@ -271,7 +271,7 @@ async function loadReturns(page = 1): Promise<void> {
         returnsPage.value = result.meta.current_page;
         returnsLastPage.value = result.meta.last_page;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Returns load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load returns.';
     }
 }
 
@@ -307,9 +307,9 @@ async function saveProfile(): Promise<void> {
         });
         user.value = response.data;
         syncProfileForm(response.data);
-        showSuccess('Aapki profile details save ho gayi hain.');
+        showSuccess('Profile details saved.');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Profile update nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update profile.';
     } finally {
         saving.value = false;
     }
@@ -326,9 +326,9 @@ async function savePassword(): Promise<void> {
         passwordForm.current_password = '';
         passwordForm.password = '';
         passwordForm.password_confirmation = '';
-        showSuccess('Password update ho gaya.');
+        showSuccess('Password updated.');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Password update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update password.';
     } finally {
         saving.value = false;
     }
@@ -351,10 +351,10 @@ async function retryOrderPayment(order: CustomerOrder): Promise<void> {
                 ...paymentResponse,
             }),
         });
-        showSuccess(`Order ${order.order_number ?? `#${order.id}`} ka payment confirm ho gaya.`);
+        showSuccess(`Payment confirmed for order ${order.order_number ?? `#${order.id}`}.`);
         await loadAccount();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Payment verification failed.';
     } finally {
         saving.value = false;
     }
@@ -379,7 +379,7 @@ async function submitReturnRequest(): Promise<void> {
         .filter((entry) => entry.quantity > 0);
 
     if (selectedItems.length === 0) {
-        errorMessage.value = 'Kam se kam 1 item ki return quantity select karein.';
+        errorMessage.value = 'Please select a return quantity for at least 1 item.';
         return;
     }
 
@@ -395,10 +395,10 @@ async function submitReturnRequest(): Promise<void> {
             }),
         });
         returningOrder.value = null;
-        showSuccess('Return request submit ho gayi hai. Nursery review ke baad update milega.');
+        showSuccess('Return request submitted. The nursery will review it shortly.');
         navigateTo('/account/returns');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Return request submit nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not submit return request.';
     } finally {
         saving.value = false;
     }
@@ -407,17 +407,17 @@ async function submitReturnRequest(): Promise<void> {
 async function cancelOrder(order: CustomerOrder): Promise<void> {
     const isPaidOnline = Number(order.paid) > 0 && order.payment_method === 'razorpay';
     const message = isPaidOnline
-        ? `Order ${order.order_number ?? `#${order.id}`} cancel karke ₹${formatInr(order.paid)} Razorpay par refund karein?`
-        : `Order ${order.order_number ?? `#${order.id}`} cancel karein?`;
+        ? `Cancel order ${order.order_number ?? `#${order.id}`} and refund ₹${formatInr(order.paid)} to Razorpay?`
+        : `Cancel order ${order.order_number ?? `#${order.id}`}?`;
     if (!window.confirm(message)) return;
     saving.value = true;
     errorMessage.value = '';
     try {
         await request(`/api/customer/orders/${order.id}/cancel`, { method: 'POST' });
-        showSuccess(isPaidOnline ? `Order cancel ho gaya aur ₹${formatInr(order.paid)} refund process ho gaya.` : `Order ${order.order_number ?? `#${order.id}`} cancel ho gaya.`);
+        showSuccess(isPaidOnline ? `Order cancelled and ₹${formatInr(order.paid)} refund initiated.` : `Order ${order.order_number ?? `#${order.id}`} cancelled.`);
         await loadAccount();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Order cancel nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not cancel order.';
     } finally {
         saving.value = false;
     }
@@ -432,7 +432,7 @@ async function loginCustomer(): Promise<void> {
         loginForm.password = '';
         await loadAccount();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Sign in nahi ho paya.';
+        errorMessage.value = error instanceof Error ? error.message : 'Sign in failed.';
     } finally {
         saving.value = false;
     }
@@ -448,7 +448,7 @@ async function registerCustomer(): Promise<void> {
         registerForm.password_confirmation = '';
         await loadAccount();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Account nahi ban paya.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not create account.';
     } finally {
         saving.value = false;
     }
@@ -493,14 +493,14 @@ onBeforeUnmount(() => {
             </div>
         </header>
 
-        <div v-if="loading" class="flex flex-1 items-center justify-center py-16 text-stone-600">Account load ho raha hai…</div>
+        <div v-if="loading" class="flex flex-1 items-center justify-center py-16 text-stone-600">Loading your account…</div>
 
         <!-- Logged out view -->
         <main v-else-if="!user" class="mx-auto grid w-full max-w-md flex-1 content-center gap-5 px-4 py-10">
             <div class="text-center">
                 <p class="text-xs font-bold uppercase tracking-widest text-emerald-800">Customer Account</p>
-                <h1 class="mt-1 text-3xl font-extrabold text-stone-950">Apna account kholein</h1>
-                <p class="mt-1 text-sm text-stone-600">Profile, saved address aur apne sabhi orders dekhne ke liye sign in karein.</p>
+                <h1 class="mt-1 text-3xl font-extrabold text-stone-950">Sign in to your account</h1>
+                <p class="mt-1 text-sm text-stone-600">Sign in to view your profile, saved address, and orders.</p>
             </div>
 
             <div class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
@@ -512,13 +512,13 @@ onBeforeUnmount(() => {
                 <p v-if="errorMessage" class="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-red-900" role="alert">{{ errorMessage }}</p>
 
                 <form v-if="authMode === 'login'" class="grid gap-3" @submit.prevent="loginCustomer">
-                    <label class="grid gap-1 text-xs font-bold">Phone number ya Email *<input v-model="loginForm.login" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                    <label class="grid gap-1 text-xs font-bold">Phone number or Email *<input v-model="loginForm.login" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                     <label class="grid gap-1 text-xs font-bold">Password *<input v-model="loginForm.password" type="password" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                     <button type="submit" :disabled="saving" class="min-h-12 rounded-xl bg-emerald-800 font-bold text-white">{{ saving ? 'Signing in…' : 'Sign in' }}</button>
                 </form>
 
                 <form v-else class="grid gap-3" @submit.prevent="registerCustomer">
-                    <label class="grid gap-1 text-xs font-bold">Poora naam *<input v-model="registerForm.name" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                    <label class="grid gap-1 text-xs font-bold">Full name *<input v-model="registerForm.name" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                     <label class="grid gap-1 text-xs font-bold">Phone number *<input v-model="registerForm.phone" type="tel" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                     <label class="grid gap-1 text-xs font-bold">Email (optional)<input v-model="registerForm.email" type="email" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                     <label class="grid gap-1 text-xs font-bold">Password (min 6) *<input v-model="registerForm.password" type="password" required minlength="6" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
@@ -558,8 +558,8 @@ onBeforeUnmount(() => {
                 <section v-if="section === 'overview'" class="grid gap-5">
                     <div>
                         <p class="text-sm font-semibold text-emerald-800">Customer Account</p>
-                        <h1 class="mt-1 text-3xl font-bold tracking-tight">Namaste, {{ user.name }}</h1>
-                        <p class="mt-1 text-sm text-stone-600">Apni profile, saved delivery address aur orders yahan manage karein.</p>
+                        <h1 class="mt-1 text-3xl font-bold tracking-tight">Welcome, {{ user.name }}</h1>
+                        <p class="mt-1 text-sm text-stone-600">Manage your profile, saved delivery address, and orders here.</p>
                     </div>
 
                     <div v-if="stats" class="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -575,11 +575,11 @@ onBeforeUnmount(() => {
                     >
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                                <h2 class="font-bold text-amber-950">🎁 Aapke Offers & Coupons</h2>
+                                <h2 class="font-bold text-amber-950">Your Offers & Coupons</h2>
                                 <p class="text-xs text-amber-900">
                                     {{ offers.welcome_eligible
-                                        ? 'Aapke 1st online order par Welcome Discount auto-apply hoga!'
-                                        : 'Niche diye gaye nursery coupon codes checkout par use karein.' }}
+                                        ? 'Your Welcome Discount will be applied automatically on your first online order.'
+                                        : 'Apply any of these active nursery coupon codes at checkout.' }}
                                 </p>
                             </div>
                             <a href="/" class="rounded-xl bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white">Shop Nurseries →</a>
@@ -615,7 +615,7 @@ onBeforeUnmount(() => {
                                 <div><dt class="text-xs text-stone-500">Name</dt><dd class="font-semibold">{{ user.name }}</dd></div>
                                 <div><dt class="text-xs text-stone-500">Phone</dt><dd class="font-semibold">{{ user.phone ?? '—' }}</dd></div>
                                 <div><dt class="text-xs text-stone-500">Email</dt><dd class="font-semibold">{{ user.email ?? 'Not added' }}</dd></div>
-                                <div><dt class="text-xs text-stone-500">Default Delivery Address</dt><dd class="text-stone-700">{{ user.default_address || 'Abhi address save nahi hai — checkout par auto-fill ke liye add karein.' }}</dd></div>
+                                <div><dt class="text-xs text-stone-500">Default Delivery Address</dt><dd class="text-stone-700">{{ user.default_address || 'No default address saved yet — add one for faster checkout.' }}</dd></div>
                             </dl>
                         </section>
 
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
                                 <h2 class="font-bold text-stone-950">Recent Orders</h2>
                                 <a href="/account/orders" class="text-xs font-bold text-emerald-800" @click="navigateFromMenu($event, '/account/orders')">View all →</a>
                             </div>
-                            <p v-if="recentOrders.length === 0" class="py-6 text-center text-sm text-stone-600">Abhi aapne koi order nahi kiya hai.</p>
+                            <p v-if="recentOrders.length === 0" class="py-6 text-center text-sm text-stone-600">You have not placed any orders yet.</p>
                             <ul v-else class="grid gap-2.5">
                                 <li v-for="order in recentOrders" :key="order.id" class="flex items-center justify-between gap-2 rounded-2xl border border-stone-100 p-3 text-sm">
                                     <div class="min-w-0">
@@ -660,7 +660,7 @@ onBeforeUnmount(() => {
                             </select>
                         </div>
 
-                        <p v-if="orders.length === 0" class="py-10 text-center text-sm text-stone-600">Koi order nahi mila.</p>
+                        <p v-if="orders.length === 0" class="py-10 text-center text-sm text-stone-600">No orders found.</p>
                         <ul v-else class="grid gap-3">
                             <li v-for="order in orders" :key="order.id" class="grid gap-3 rounded-2xl border border-stone-200 p-4">
                                 <div class="flex flex-wrap items-start justify-between gap-2">
@@ -734,10 +734,10 @@ onBeforeUnmount(() => {
                 <section v-else-if="section === 'returns'" class="grid gap-5">
                     <div>
                         <h1 class="text-3xl font-bold tracking-tight">My Returns & Refunds</h1>
-                        <p class="mt-1 text-sm text-stone-600">Return requests aur refund status yahan track karein.</p>
+                        <p class="mt-1 text-sm text-stone-600">Track your return requests and refund status here.</p>
                     </div>
                     <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-                        <p v-if="returns.length === 0" class="py-10 text-center text-sm text-stone-600">Abhi aapki koi return request nahi hai.</p>
+                        <p v-if="returns.length === 0" class="py-10 text-center text-sm text-stone-600">You have no return requests yet.</p>
                         <ul v-else class="grid gap-3">
                             <li v-for="ret in returns" :key="ret.id" class="grid gap-2.5 rounded-2xl border border-stone-200 p-4 text-sm">
                                 <div class="flex flex-wrap items-start justify-between gap-2">
@@ -767,16 +767,16 @@ onBeforeUnmount(() => {
                 <section v-else-if="section === 'profile'" class="grid max-w-2xl gap-5">
                     <div>
                         <h1 class="text-3xl font-bold tracking-tight">My Profile</h1>
-                        <p class="mt-1 text-sm text-stone-600">Apni contact details aur default delivery address update karein.</p>
+                        <p class="mt-1 text-sm text-stone-600">Update your contact details and default delivery address.</p>
                     </div>
                     <form class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6" @submit.prevent="saveProfile">
-                        <label class="grid gap-1 text-xs font-bold">Poora naam *<input v-model="profileForm.name" required maxlength="255" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                        <label class="grid gap-1 text-xs font-bold">Full name *<input v-model="profileForm.name" required maxlength="255" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                         <div class="grid gap-4 sm:grid-cols-2">
-                            <label class="grid gap-1 text-xs font-bold">Phone number *<input v-model="profileForm.phone" type="tel" required maxlength="30" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Email (optional)<input v-model="profileForm.email" type="email" maxlength="255" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Phone number *<input v-model="profileForm.phone" type="tel" required maxlength="30" class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Email (optional)<input v-model="profileForm.email" type="email" maxlength="255" class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                         </div>
                         <label class="grid gap-1 text-xs font-bold">Village / City<input v-model="profileForm.village_city" maxlength="150" placeholder="e.g. Kotgarh, Shimla" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                        <label class="grid gap-1 text-xs font-bold">Default Delivery Address<textarea v-model="profileForm.default_address" rows="3" maxlength="1000" placeholder="Poora address, Tehsil, District, Pincode" class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"></textarea></label>
+                        <label class="grid gap-1 text-xs font-bold">Default Delivery Address<textarea v-model="profileForm.default_address" rows="3" maxlength="1000" placeholder="Full address, Tehsil, District, PIN code" class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"></textarea></label>
                         <button type="submit" :disabled="saving" class="min-h-12 justify-self-start rounded-xl bg-emerald-800 px-6 font-bold text-white disabled:opacity-50">{{ saving ? 'Saving…' : 'Save profile' }}</button>
                     </form>
                 </section>
@@ -785,7 +785,7 @@ onBeforeUnmount(() => {
                 <section v-else-if="section === 'security'" class="grid max-w-xl gap-5">
                     <div>
                         <h1 class="text-3xl font-bold tracking-tight">Change Password</h1>
-                        <p class="mt-1 text-sm text-stone-600">Apne customer account ka password update karein.</p>
+                        <p class="mt-1 text-sm text-stone-600">Update the password for your customer account.</p>
                     </div>
                     <form class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6" @submit.prevent="savePassword">
                         <label class="grid gap-1 text-xs font-bold">Current password *<input v-model="passwordForm.current_password" type="password" required autocomplete="current-password" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
@@ -818,7 +818,7 @@ onBeforeUnmount(() => {
                 </label>
 
                 <div class="grid gap-2">
-                    <p class="text-xs font-bold">Kaunse items aur kitni quantity return karni hai?</p>
+                    <p class="text-xs font-bold">Select items and quantities to return:</p>
                     <div v-for="line in returningOrder.lines" :key="line.id" class="flex items-center justify-between gap-3 rounded-xl border border-stone-200 p-3 text-sm">
                         <div class="min-w-0">
                             <p class="truncate font-bold">{{ line.item_description }}</p>
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <label class="grid gap-1 text-xs font-bold">Notes (optional)
-                    <textarea v-model="returnForm.customer_notes" rows="2" maxlength="2000" placeholder="Problem detail mein likhein" class="rounded-xl border border-stone-300 px-3 py-2 text-sm font-normal"></textarea>
+                    <textarea v-model="returnForm.customer_notes" rows="2" maxlength="2000" placeholder="Describe the issue in detail" class="rounded-xl border border-stone-300 px-3 py-2 text-sm font-normal"></textarea>
                 </label>
 
                 <div class="flex gap-2">

@@ -20,7 +20,7 @@ class RazorpayGatewayService
     {
         if (! $nursery->razorpay_enabled || ! $nursery->razorpay_key_id || ! $nursery->razorpay_key_secret) {
             throw ValidationException::withMessages([
-                'payment_method' => 'Is nursery par Razorpay configure nahi hai.',
+                'payment_method' => 'Razorpay is not configured for this nursery.',
             ]);
         }
 
@@ -42,7 +42,7 @@ class RazorpayGatewayService
 
         if ($response->failed()) {
             throw ValidationException::withMessages([
-                'payment_method' => 'Razorpay payment order create nahi ho paya. Thodi der baad try karein ya COD choose karein.',
+                'payment_method' => 'Could not create Razorpay payment order. Please try again shortly or choose Cash on Delivery.',
             ]);
         }
 
@@ -50,7 +50,7 @@ class RazorpayGatewayService
 
         if (! is_array($payload) || empty($payload['id'])) {
             throw ValidationException::withMessages([
-                'payment_method' => 'Razorpay se valid order response nahi mila.',
+                'payment_method' => 'Received an invalid order response from Razorpay.',
             ]);
         }
 
@@ -172,7 +172,7 @@ class RazorpayGatewayService
     {
         if (! $nursery->razorpay_key_id || ! $nursery->razorpay_key_secret) {
             throw ValidationException::withMessages([
-                'method' => 'Is nursery par Razorpay API keys configured nahi hain.',
+                'method' => 'Razorpay API keys are not configured for this nursery.',
             ]);
         }
 
@@ -195,7 +195,7 @@ class RazorpayGatewayService
             throw ValidationException::withMessages([
                 'amount' => is_string($gatewayMessage) && $gatewayMessage !== ''
                     ? "Razorpay refund fail hua: {$gatewayMessage}"
-                    : 'Razorpay refund process nahi ho paya. Thodi der baad try karein.',
+                    : 'Could not process the Razorpay refund. Please try again shortly.',
             ]);
         }
 
@@ -203,7 +203,7 @@ class RazorpayGatewayService
 
         if (! is_array($payload) || empty($payload['id'])) {
             throw ValidationException::withMessages([
-                'amount' => 'Razorpay se valid refund response nahi mila.',
+                'amount' => 'Received an invalid refund response from Razorpay.',
             ]);
         }
 
@@ -236,13 +236,13 @@ class RazorpayGatewayService
 
             if ($amountCents < 1) {
                 throw ValidationException::withMessages([
-                    'amount' => 'Refund amount zero se zyada hona chahiye.',
+                    'amount' => 'Refund amount must be greater than zero.',
                 ]);
             }
 
             if ($amountCents > $remainingCents) {
                 throw ValidationException::withMessages([
-                    'amount' => 'Refund amount paid balance se zyada nahi ho sakta.',
+                    'amount' => 'Refund amount cannot exceed the remaining paid balance.',
                 ]);
             }
 
@@ -262,7 +262,7 @@ class RazorpayGatewayService
 
                 if (! $capturedPayment instanceof BookingPayment || ! $lockedBooking->nursery instanceof Nursery) {
                     throw ValidationException::withMessages([
-                        'method' => 'Is order par online Razorpay payment nahi mila.',
+                        'method' => 'No online Razorpay payment was found for this order.',
                     ]);
                 }
 

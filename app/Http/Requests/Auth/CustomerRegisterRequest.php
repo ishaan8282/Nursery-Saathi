@@ -32,10 +32,10 @@ class CustomerRegisterRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'phone.regex' => 'Valid 10-15 digit phone number enter karein.',
-            'phone.unique' => 'Is phone number se account pehle se bana hai. Sign in karein.',
-            'email.unique' => 'Is email se account pehle se bana hai.',
-            'password.confirmed' => 'Password aur confirm password match nahi kar rahe.',
+            'phone.regex' => 'Please enter a valid 10–15 digit phone number.',
+            'phone.unique' => 'An account with this phone number already exists. Please sign in.',
+            'email.unique' => 'An account with this email address already exists.',
+            'password.confirmed' => 'Password and confirmation do not match.',
         ];
     }
 

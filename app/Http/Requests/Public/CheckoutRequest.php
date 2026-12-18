@@ -58,12 +58,12 @@ class CheckoutRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'customer_phone.regex' => 'Valid 10-15 digit phone number enter karein.',
-            'customer_phone.unique' => 'Is phone number se account pehle se bana hai. Sign in karein ya Guest Checkout use karein.',
-            'customer_email.unique' => 'Is email se account pehle se bana hai. Sign in karein ya Guest Checkout use karein.',
-            'shipping_address.required_if' => 'Home delivery ke liye poora address enter karein.',
-            'password.required' => 'Account banane ke liye kam se kam 6 characters ka password set karein.',
-            'password.confirmed' => 'Password aur confirm password match nahi kar rahe.',
+            'customer_phone.regex' => 'Please enter a valid 10–15 digit phone number.',
+            'customer_phone.unique' => 'An account with this phone number already exists. Please sign in or place a guest order.',
+            'customer_email.unique' => 'An account with this email already exists. Please sign in or place a guest order.',
+            'shipping_address.required_if' => 'Please enter the full delivery address.',
+            'password.required' => 'Please set a password of at least 6 characters to create an account.',
+            'password.confirmed' => 'Password and confirmation do not match.',
         ];
     }
 

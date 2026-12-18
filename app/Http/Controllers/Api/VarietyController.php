@@ -92,7 +92,7 @@ class VarietyController extends Controller
 
     public function updateForManager(UpdateNurseryVarietyRequest $request, Variety $variety): JsonResponse
     {
-        abort_unless($request->user()->nursery_id !== null, 403, 'Is manager account ke saath nursery link nahi hai.');
+        abort_unless($request->user()->nursery_id !== null, 403, 'No nursery is linked to this manager account.');
 
         $setting = NurseryVariety::query()->updateOrCreate(
             [

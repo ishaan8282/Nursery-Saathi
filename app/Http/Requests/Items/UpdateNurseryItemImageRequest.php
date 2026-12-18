@@ -36,7 +36,7 @@ class UpdateNurseryItemImageRequest extends FormRequest
     {
         return [function (Validator $validator): void {
             if ($this->hasFile('image') && $this->boolean('remove_image')) {
-                $validator->errors()->add('image', 'Nayi image upload karein ya purani image remove karein, dono ek saath nahi.');
+                $validator->errors()->add('image', 'Upload a new image or remove the current one, not both.');
             }
         }];
     }

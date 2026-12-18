@@ -77,7 +77,7 @@ class BookingController extends Controller
                     $itemDescription = $item->describe();
 
                     throw ValidationException::withMessages([
-                        "lines.{$lineIndex}.quantity" => "{$itemDescription}: stock {$item->stock}, reserved {$item->reserved_stock}, available {$available}; aapne {$line['quantity']} maange hain. Quantity kam karein ya stock update karein.",
+                        "lines.{$lineIndex}.quantity" => "{$itemDescription}: stock {$item->stock}, reserved {$item->reserved_stock}, available {$available}; you requested {$line['quantity']}. Please reduce the quantity or update stock.",
                     ]);
                 }
             }
@@ -112,7 +112,7 @@ class BookingController extends Controller
             }
 
             if ($totalCents > 999_999_999_999) {
-                throw ValidationException::withMessages(['lines' => 'Booking total limit se zyada hai.']);
+                throw ValidationException::withMessages(['lines' => 'Booking total exceeds the maximum allowed limit.']);
             }
 
             $booking->update(['total' => number_format($totalCents / 100, 2, '.', '')]);
@@ -151,7 +151,7 @@ class BookingController extends Controller
 
                     if ($line->quantity > $available) {
                         throw ValidationException::withMessages([
-                            'status' => "{$line->item_description} ke liye sirf {$available} available hain.",
+                            'status' => "Only {$available} available for {$line->item_description}.",
                         ]);
                     }
 
@@ -164,7 +164,7 @@ class BookingController extends Controller
                 foreach ($lines as $line) {
                     $item = $items->get($line->id);
                     if ($item->reserved_stock < $line->quantity || $item->stock < $line->quantity) {
-                        throw ValidationException::withMessages(['status' => 'Reserved stock booking se match nahi karta.']);
+                        throw ValidationException::withMessages(['status' => 'Reserved stock does not match booking quantity.']);
                     }
 
                     $item->reserved_stock -= $line->quantity;
@@ -177,7 +177,7 @@ class BookingController extends Controller
                 if (in_array($booking->status, ['confirmed', 'pending_payment'], true)) {
                     foreach ($lines as $line) {
                         $item = $items->get($line->id);
-                        abort_if($item->reserved_stock < $line->quantity, 422, 'Reserved stock booking se match nahi karta.');
+                        abort_if($item->reserved_stock < $line->quantity, 422, 'Reserved stock does not match booking quantity.');
                         $item->reserved_stock -= $line->quantity;
                         $item->save();
                     }
@@ -203,7 +203,7 @@ class BookingController extends Controller
             $lockedBooking = Booking::query()->whereKey($booking->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedBooking->status === 'cancelled') {
-                throw ValidationException::withMessages(['amount' => 'Cancelled booking par payment record nahi ho sakta.']);
+                throw ValidationException::withMessages(['amount' => 'Payments cannot be recorded on a cancelled booking.']);
             }
 
             $data = $request->validated();
@@ -212,7 +212,7 @@ class BookingController extends Controller
             $amountCents = (int) round((float) $data['amount'] * 100);
 
             if ($amountCents > $totalCents - $paidCents) {
-                throw ValidationException::withMessages(['amount' => 'Payment booking ke due amount se zyada nahi ho sakta.']);
+                throw ValidationException::withMessages(['amount' => 'Payment cannot exceed the booking due amount.']);
             }
 
             $payment = BookingPayment::create([

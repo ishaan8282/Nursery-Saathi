@@ -29,8 +29,8 @@ class UpdateCustomerPasswordRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'current_password.current_password' => 'Current password galat hai.',
-            'password.confirmed' => 'New password aur confirm password match nahi kar rahe.',
+            'current_password.current_password' => 'The current password is incorrect.',
+            'password.confirmed' => 'New password and confirmation do not match.',
         ];
     }
 }

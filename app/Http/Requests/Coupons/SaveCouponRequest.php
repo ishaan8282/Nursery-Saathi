@@ -55,7 +55,7 @@ class SaveCouponRequest extends FormRequest
     {
         return [function (Validator $validator): void {
             if ($this->input('discount_type') === 'percent' && (float) $this->input('discount_value') > 90) {
-                $validator->errors()->add('discount_value', 'Percent coupon discount 90% se zyada nahi ho sakta.');
+                $validator->errors()->add('discount_value', 'Percentage coupon discount cannot exceed 90%.');
             }
         }];
     }
@@ -66,9 +66,9 @@ class SaveCouponRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'code.regex' => 'Coupon code mein sirf capital letters, numbers, - aur _ use karein (e.g. SAVE15).',
-            'code.unique' => 'Yeh coupon code aapki nursery mein pehle se bana hai.',
-            'expires_at.after_or_equal' => 'Expiry date start date ke baad honi chahiye.',
+            'code.regex' => 'Coupon code can only contain uppercase letters, numbers, hyphens (-), and underscores (_) (e.g. SAVE15).',
+            'code.unique' => 'This coupon code already exists for your nursery.',
+            'expires_at.after_or_equal' => 'Expiry date must be on or after the start date.',
         ];
     }
 

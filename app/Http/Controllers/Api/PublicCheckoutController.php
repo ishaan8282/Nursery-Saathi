@@ -42,7 +42,7 @@ class PublicCheckoutController extends Controller
         $user = $request->user();
 
         if ($user instanceof User && ! $user->isCustomer()) {
-            abort(403, 'Customer account ya guest checkout use karein.');
+            abort(403, 'Please use a customer account or guest checkout.');
         }
 
         $cart = $this->cartService->findCart($request, $nursery);
@@ -88,39 +88,39 @@ class PublicCheckoutController extends Controller
 
         if (! $nursery->online_orders_enabled) {
             throw ValidationException::withMessages([
-                'checkout' => 'Is nursery par online checkout abhi band hai.',
+                'checkout' => 'Online checkout is currently disabled for this nursery.',
             ]);
         }
 
         $user = $request->user();
 
         if ($user instanceof User && ! $user->isCustomer()) {
-            abort(403, 'Customer account ya guest checkout use karein.');
+            abort(403, 'Please use a customer account or guest checkout.');
         }
 
         $data = $request->validated();
 
         if ($data['fulfillment_type'] === 'pickup' && ! $nursery->pickup_enabled) {
             throw ValidationException::withMessages([
-                'fulfillment_type' => 'Is nursery par self-pickup available nahi hai.',
+                'fulfillment_type' => 'Self-pickup is not available for this nursery.',
             ]);
         }
 
         if ($data['fulfillment_type'] === 'delivery' && ! $nursery->delivery_enabled) {
             throw ValidationException::withMessages([
-                'fulfillment_type' => 'Is nursery par home delivery available nahi hai.',
+                'fulfillment_type' => 'Home delivery is not available for this nursery.',
             ]);
         }
 
         if ($data['payment_method'] === 'cod' && ! $nursery->cod_enabled) {
             throw ValidationException::withMessages([
-                'payment_method' => 'Is nursery par Cash on Delivery / Pay at Nursery available nahi hai.',
+                'payment_method' => 'Cash on Delivery / Pay at Nursery is not available for this nursery.',
             ]);
         }
 
         if ($data['payment_method'] === 'razorpay' && (! $nursery->razorpay_enabled || ! $nursery->razorpay_key_id || ! $nursery->razorpay_key_secret)) {
             throw ValidationException::withMessages([
-                'payment_method' => 'Is nursery par online Razorpay payment abhi available nahi hai.',
+                'payment_method' => 'Online Razorpay payment is currently unavailable for this nursery.',
             ]);
         }
 
@@ -128,7 +128,7 @@ class PublicCheckoutController extends Controller
 
         if ($cart === null) {
             throw ValidationException::withMessages([
-                'cart' => 'Aapka cart khali hai.',
+                'cart' => 'Your cart is empty.',
             ]);
         }
 
@@ -141,7 +141,7 @@ class PublicCheckoutController extends Controller
 
             if ($cartItems->isEmpty()) {
                 throw ValidationException::withMessages([
-                    'cart' => 'Aapka cart khali hai.',
+                    'cart' => 'Your cart is empty.',
                 ]);
             }
 
@@ -164,7 +164,7 @@ class PublicCheckoutController extends Controller
 
                 if (! $item instanceof NurseryItem) {
                     throw ValidationException::withMessages([
-                        'cart' => 'Cart mein kuch items ab available nahi hain.',
+                        'cart' => 'Some items in your cart are no longer available.',
                     ]);
                 }
 
@@ -173,7 +173,7 @@ class PublicCheckoutController extends Controller
 
                 if (! $item->is_active || $variety === null || ! $variety->is_active || ! ($nurserySetting?->is_active ?? false)) {
                     throw ValidationException::withMessages([
-                        'cart' => "{$item->describe()} abhi inactive hai. Isse cart se hata dein.",
+                        'cart' => "{$item->describe()} is currently inactive. Please remove it from your cart.",
                     ]);
                 }
 
@@ -181,7 +181,7 @@ class PublicCheckoutController extends Controller
 
                 if ($cartItem->quantity > $available) {
                     throw ValidationException::withMessages([
-                        'cart' => "{$item->describe()}: sirf {$available} available hain, aapke cart mein {$cartItem->quantity} hain.",
+                        'cart' => "{$item->describe()}: only {$available} available, but your cart has {$cartItem->quantity}.",
                     ]);
                 }
 
@@ -238,7 +238,7 @@ class PublicCheckoutController extends Controller
 
             if ($totalCents > 999_999_999_999) {
                 throw ValidationException::withMessages([
-                    'cart' => 'Order total limit se zyada hai.',
+                    'cart' => 'Order total exceeds the maximum allowed limit.',
                 ]);
             }
 
@@ -373,7 +373,7 @@ class PublicCheckoutController extends Controller
 
             if ($phoneCustomer !== null && $phoneCustomer->user_id !== null && $phoneCustomer->user_id !== $user->id) {
                 throw ValidationException::withMessages([
-                    'customer_phone' => 'Yeh phone number is nursery mein kisi aur account se linked hai.',
+                    'customer_phone' => 'This phone number is linked to another account at this nursery.',
                 ]);
             }
 

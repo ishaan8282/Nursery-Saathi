@@ -149,11 +149,11 @@
     });
 
     const carouselSlides = [
-        { emoji: '🌱', title: 'Fresh fruit plants', text: 'Har plant nursery mein care ke saath taiyar hota hai. Variety, age aur rate catalogue mein pehle hi check karein.', classes: 'from-emerald-800 to-emerald-950' },
-        { emoji: '🪴', title: 'Budwood sticks in season', text: 'Grafting ke liye selected budwood sticks. Kaunsi variety kis mahine mein milegi, catalogue mein saaf diya hai.', classes: 'from-lime-800 to-emerald-950' },
-        { emoji: '📞', title: 'Phone par booking pakki', text: 'Plant pasand aaya? Nursery ko seedha call karein aur booking pakki karein — koi online jhanjhat nahi.', classes: 'from-teal-800 to-emerald-950' },
-        { emoji: '₹', title: 'Seedhe nursery rates', text: 'Har plant aur budwood bundle ka daam catalogue mein khula hai. Beech mein koi commission ya chhupa charge nahi.', classes: 'from-amber-700 to-emerald-950' },
-        { emoji: '🍎', title: 'Sahi season, sahi stock', text: 'Har item par available months diye hain, taaki aapko sahi season mein fresh stock hi mile.', classes: 'from-cyan-900 to-emerald-950' },
+        { emoji: '🌱', title: 'Fresh fruit plants', text: 'Every plant is grown with care in our nursery. Check varieties, ages, and pricing directly in the catalogue.', classes: 'from-emerald-800 to-emerald-950' },
+        { emoji: '🪴', title: 'Seasonal budwood sticks', text: 'Selected budwood sticks for grafting. Available months for each variety are clearly listed in the catalogue.', classes: 'from-lime-800 to-emerald-950' },
+        { emoji: '📞', title: 'Easy phone & online booking', text: 'Like a plant? Order online in seconds or call the nursery directly — simple, transparent, and fast.', classes: 'from-teal-800 to-emerald-950' },
+        { emoji: '₹', title: 'Direct nursery rates', text: 'Every plant and budwood price is listed openly in the catalogue with no hidden fees or middleman commissions.', classes: 'from-amber-700 to-emerald-950' },
+        { emoji: '🍎', title: 'Right season, fresh stock', text: 'Each item displays its seasonal availability so you always get fresh stock at the right planting time.', classes: 'from-cyan-900 to-emerald-950' },
     ];
     const slidePosition = ref(1);
     const carouselTrack = ref<HTMLElement | null>(null);
@@ -270,7 +270,7 @@
 
         if (!response.ok) {
             const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
-            throw new Error(validationMessage || payload?.message || 'Request fail ho gayi. Dobara try karein.');
+            throw new Error(validationMessage || payload?.message || 'Request failed. Please try again.');
         }
 
         return payload as T;
@@ -319,9 +319,9 @@
                 { method: 'POST', body: JSON.stringify({ nursery_item_id: item.id, quantity: 1 }) },
             );
             cart.value = response.data;
-            showCartNotice(`${item.variety.name} cart mein add ho gaya.`);
+            showCartNotice(`Added ${item.variety.name} to cart.`);
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Cart mein add nahi hua.';
+            cartError.value = error instanceof Error ? error.message : 'Could not add item to cart.';
             openCartDrawer('cart');
         } finally {
             cartBusy.value = false;
@@ -338,7 +338,7 @@
             );
             cart.value = response.data;
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Quantity update nahi hui.';
+            cartError.value = error instanceof Error ? error.message : 'Could not update quantity.';
         } finally {
             cartBusy.value = false;
         }
@@ -354,7 +354,7 @@
             );
             cart.value = response.data;
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Item remove nahi hua.';
+            cartError.value = error instanceof Error ? error.message : 'Could not remove item.';
         } finally {
             cartBusy.value = false;
         }
@@ -434,7 +434,7 @@
             const response = await cartRequest<{ data: PlacedOrder[] }>('/api/customer/orders');
             myOrders.value = response.data;
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Orders load nahi hue.';
+            cartError.value = error instanceof Error ? error.message : 'Could not load orders.';
         } finally {
             ordersLoading.value = false;
         }
@@ -455,7 +455,7 @@
             await loadCart();
             await continueAfterAuth();
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Sign in nahi ho paya.';
+            cartError.value = error instanceof Error ? error.message : 'Sign in failed.';
         } finally {
             cartBusy.value = false;
         }
@@ -477,7 +477,7 @@
             await loadCart();
             await continueAfterAuth();
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Account nahi ban paya.';
+            cartError.value = error instanceof Error ? error.message : 'Could not create account.';
         } finally {
             cartBusy.value = false;
         }
@@ -494,9 +494,9 @@
             if (drawerView.value === 'checkout' || drawerView.value === 'orders') {
                 drawerView.value = 'cart';
             }
-            showCartNotice('Sign out ho gaye.');
+            showCartNotice('Signed out.');
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Sign out nahi ho paya.';
+            cartError.value = error instanceof Error ? error.message : 'Sign out failed.';
         } finally {
             cartBusy.value = false;
         }
@@ -522,7 +522,7 @@
         }
 
         closeCartDrawer();
-        showCartNotice(`Namaste ${customerUser.value?.name ?? ''}!`);
+        showCartNotice(`Welcome, ${customerUser.value?.name ?? ''}!`);
     }
 
     function openCartDrawer(view: 'cart' | 'auth' | 'checkout' | 'success' | 'orders' = 'cart'): void {
@@ -575,7 +575,7 @@
             );
             await verifyAndConfirmRazorpay(response.data.id, response.razorpay);
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+            cartError.value = error instanceof Error ? error.message : 'Payment verification failed.';
         } finally {
             cartBusy.value = false;
         }
@@ -623,11 +623,11 @@
                 try {
                     await verifyAndConfirmRazorpay(payload.data.id, payload.razorpay);
                 } catch (paymentError) {
-                    cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment complete nahi hui. Retry karein.';
+                    cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment was not completed. Please retry.';
                 }
             }
         } catch (error) {
-            cartError.value = error instanceof Error ? error.message : 'Order place nahi hua. Dobara try karein.';
+            cartError.value = error instanceof Error ? error.message : 'Could not place order. Please try again.';
         } finally {
             cartBusy.value = false;
         }
@@ -663,8 +663,8 @@
 
             if (!response.ok || !result) {
                 throw new Error(response.status === 404
-                    ? 'Nursery page nahi mili ya abhi available nahi hai.'
-                    : 'Page load nahi hui. Dobara try karein.');
+                    ? 'This nursery page could not be found or is unavailable.'
+                    : 'Could not load page. Please try again.');
             }
 
             if (requestId !== latestRequest) return;
@@ -681,7 +681,7 @@
             totalItems.value = result.meta.total;
         } catch (error) {
             if (requestId === latestRequest) {
-                errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui. Dobara try karein.';
+                errorMessage.value = error instanceof Error ? error.message : 'Could not load page. Please try again.';
             }
         } finally {
             if (requestId === latestRequest) loading.value = false;
@@ -739,7 +739,7 @@
         return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
     }
 
-    const shareLink = computed(() => `https://wa.me/?text=${encodeURIComponent(`${nursery.value?.name ?? 'Nursery'} ka catalogue dekhein: ${window.location.href}`)}`);
+    const shareLink = computed(() => `https://wa.me/?text=${encodeURIComponent(`Check out ${nursery.value?.name ?? 'this nursery'}'s plant catalogue: ${window.location.href}`)}`);
 
     const lightboxItem = ref<PublicItem | null>(null);
 
@@ -838,7 +838,7 @@
                     target="_blank"
                     rel="noopener"
                     class="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-stone-300 px-3 text-sm font-bold text-stone-800"
-                    aria-label="Is nursery page ko WhatsApp par share karein"
+                    aria-label="Share this nursery page on WhatsApp"
                 ><span aria-hidden="true">📤</span><span class="hidden sm:inline">Share</span></a>
                 <a
                     v-if="nursery?.phone"
@@ -878,7 +878,7 @@
                         >{{ typeCounts.plant + typeCounts.budwood }} options available</span><span
                             v-else
                             class="rounded-full bg-white/10 px-3 py-1.5"
-                        >Fresh nursery stock</span><span class="rounded-full bg-white/10 px-3 py-1.5">Phone par booking</span><span
+                        >Fresh nursery stock</span><span class="rounded-full bg-white/10 px-3 py-1.5">Phone & online booking</span><span
                             v-if="nursery.offers?.welcome_discount?.enabled && nursery.offers?.welcome_discount?.label"
                             class="rounded-full bg-amber-400/20 px-3 py-1.5 text-amber-100 ring-1 ring-amber-300/30"
                         >🎁 {{ nursery.offers.welcome_discount.label }}</span></div>
@@ -891,11 +891,11 @@
                             class="inline-flex min-h-12 items-center justify-center rounded-xl bg-white px-5 font-bold text-emerald-950"
                         >Call {{ nursery.phone }}</a>
                         <a
-                            :href="whatsappLink(nursery.phone, 'Namaste, mujhe nursery ke plants/budwood ke baare mein jaankari chahiye.')"
+                            :href="whatsappLink(nursery.phone, 'Hello, I would like to inquire about plants and budwood at your nursery.')"
                             target="_blank"
                             rel="noopener"
                             class="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#25d366] px-5 font-bold text-white"
-                        ><span aria-hidden="true">💬</span>WhatsApp karein</a>
+                        ><span aria-hidden="true">💬</span>WhatsApp</a>
                     </div>
                 </div>
 
@@ -1093,8 +1093,8 @@
                     aria-hidden="true"
                 >{{ selectedType === 'plant' ? '🌱' : '🪴' }}</span>
                 <div>
-                    <h3 class="font-bold text-stone-950">{{ searchText || selectedFruit !== 'all' ? 'Is search mein items nahi mile' : `Abhi ${selectedType === 'plant' ? 'plants' : 'budwood'} available nahi hain` }}</h3>
-                    <p class="mt-1 text-sm text-stone-600">Search badlein ya nursery se seedha poochhein.</p>
+                    <h3 class="font-bold text-stone-950">{{ searchText || selectedFruit !== 'all' ? 'No items matched your search' : `No ${selectedType === 'plant' ? 'plants' : 'budwood'} available right now` }}</h3>
+                    <p class="mt-1 text-sm text-stone-600">Try a different search or contact the nursery directly.</p>
                 </div>
                 <button
                     v-if="searchText || selectedFruit !== 'all'"
@@ -1109,11 +1109,11 @@
                 >Call nursery</a>
                 <a
                     v-if="nursery?.phone"
-                    :href="whatsappLink(nursery.phone, 'Namaste, mujhe nursery ke plants/budwood ke baare mein jaankari chahiye.')"
+                    :href="whatsappLink(nursery.phone, 'Hello, I would like to inquire about plants and budwood at your nursery.')"
                     target="_blank"
                     rel="noopener"
                     class="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#25d366] px-5 font-bold text-white"
-                ><span aria-hidden="true">💬</span>WhatsApp par poochhein</a>
+                ><span aria-hidden="true">💬</span>Ask on WhatsApp</a>
             </section>
 
             <section
@@ -1151,7 +1151,7 @@
                             target="_blank"
                             rel="noopener"
                             class="absolute right-3 top-3 z-10 grid size-9 place-items-center rounded-full bg-white/95 text-sm text-stone-700 shadow-sm transition hover:bg-white"
-                            :aria-label="`WhatsApp par ${item.variety.name} share karein`"
+                            :aria-label="`Share ${item.variety.name} on WhatsApp`"
                         ><span aria-hidden="true">📤</span></a>
                         <span class="pointer-events-none absolute bottom-3 right-3 z-10 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-emerald-900 shadow-sm">{{ item.available_stock }} in stock</span>
                         <button
@@ -1237,11 +1237,11 @@
                                     class="inline-flex items-center gap-1 text-stone-700 hover:text-emerald-900"
                                 ><span aria-hidden="true">📞</span>Call nursery</a>
                                 <a
-                                    :href="whatsappLink(nursery.phone, `Namaste, mujhe ${item.variety.name} ${item.type === 'plant' ? 'plant' : 'budwood'} ke baare mein jaankari chahiye.`)"
+                                    :href="whatsappLink(nursery.phone, `Hello, I would like to inquire about ${item.variety.name} ${item.type === 'plant' ? 'plants' : 'budwood'}.`)"
                                     target="_blank"
                                     rel="noopener"
                                     class="inline-flex items-center gap-1 text-emerald-800 hover:text-emerald-950"
-                                    :aria-label="`WhatsApp par ${item.variety.name} ke baare mein poochhein`"
+                                    :aria-label="`Ask about ${item.variety.name} on WhatsApp`"
                                 ><span aria-hidden="true">💬</span>Ask on WhatsApp</a>
                             </div>
                             <div
@@ -1253,11 +1253,11 @@
                                     class="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl border border-emerald-800 px-3 text-xs font-bold text-emerald-900 transition hover:bg-emerald-50"
                                 >Call to book</a>
                                 <a
-                                    :href="whatsappLink(nursery.phone, `Namaste, mujhe ${item.variety.name} ${item.type === 'plant' ? 'plant' : 'budwood'} ke baare mein jaankari chahiye.`)"
+                                    :href="whatsappLink(nursery.phone, `Hello, I would like to inquire about ${item.variety.name} ${item.type === 'plant' ? 'plants' : 'budwood'}.`)"
                                     target="_blank"
                                     rel="noopener"
                                     class="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#25d366] px-3 text-xs font-bold text-white"
-                                    :aria-label="`WhatsApp par ${item.variety.name} ke baare mein poochhein`"
+                                    :aria-label="`Ask about ${item.variety.name} on WhatsApp`"
                                 ><span aria-hidden="true">💬</span>WhatsApp</a>
                             </div>
                         </div>
@@ -1294,7 +1294,7 @@
                     :href="`tel:${nursery.phone}`"
                     class="font-semibold text-emerald-800"
                 >{{ nursery.phone }}</a></p>
-            <p class="mt-2 text-xs text-stone-500">Fresh plants · Budwood sticks · Seedha nursery se booking</p>
+            <p class="mt-2 text-xs text-stone-500">Fresh plants · Budwood sticks · Direct nursery booking</p>
         </footer>
 
         <div
@@ -1308,7 +1308,7 @@
             <button
                 type="button"
                 class="absolute right-4 top-4 grid size-11 place-items-center rounded-full bg-white/15 text-2xl leading-none text-white"
-                aria-label="Photo band karein"
+                aria-label="Close photo preview"
                 autofocus
                 @click="closeLightbox"
             ><span aria-hidden="true">×</span></button>
@@ -1355,7 +1355,7 @@
                     >×</button>
                 </header>
 
-                <div class="flex-1 overflow-y-auto px-5 py-4">
+                <div class="flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">
                     <div
                         v-if="cartError"
                         class="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-900"
@@ -1369,8 +1369,8 @@
                         >
                             <span class="grid size-16 place-items-center rounded-full bg-emerald-50 text-3xl" aria-hidden="true">🛒</span>
                             <div>
-                                <p class="font-bold text-stone-900">Aapka cart abhi khali hai</p>
-                                <p class="mt-1 text-sm text-stone-600">Catalogue se plants ya budwood add karein.</p>
+                                <p class="font-bold text-stone-900">Your cart is currently empty</p>
+                                <p class="mt-1 text-sm text-stone-600">Add plants or budwood from the catalogue to get started.</p>
                             </div>
                         </div>
                         <ul v-else class="grid gap-3">
@@ -1398,7 +1398,7 @@
                                 <p
                                     v-if="!entry.is_available"
                                     class="text-xs font-semibold text-red-800"
-                                >Available stock sirf {{ entry.available_stock }} hai. Quantity kam karein ya remove karein.</p>
+                                >Only {{ entry.available_stock }} available in stock. Please reduce quantity or remove item.</p>
                                 <div class="flex items-center justify-between gap-3 pt-1">
                                     <div class="flex items-center gap-1 rounded-xl border border-stone-300 p-1">
                                         <button
@@ -1428,7 +1428,7 @@
                         class="grid gap-4"
                     >
                         <p class="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-950">
-                            {{ pendingAuthAction === 'checkout' ? 'Order place karne ke liye apne customer account se sign in karein ya naya account banayein. Aapka cart safe rahega!' : 'Apne orders dekhne ke liye sign in karein.' }}
+                            {{ pendingAuthAction === 'checkout' ? 'Sign in to your customer account or create a new account to claim discounts. Your cart will stay saved.' : 'Sign in to view your orders.' }}
                         </p>
                         <div class="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1">
                             <button
@@ -1451,15 +1451,15 @@
                             class="grid gap-3"
                             @submit.prevent="loginCustomer"
                         >
-                            <label class="grid gap-1 text-xs font-bold text-stone-800">
-                                Phone number ya Email *
+                            <label class="grid min-w-0 gap-1 text-xs font-bold text-stone-800">
+                                Phone number or Email *
                                 <input
                                     v-model="loginForm.login"
                                     type="text"
                                     required
                                     autocomplete="username"
-                                    placeholder="10 digit phone ya email"
-                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                    placeholder="10-digit mobile number or email"
+                                    class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"
                                 >
                             </label>
                             <label class="grid gap-1 text-xs font-bold text-stone-800">
@@ -1480,26 +1480,26 @@
                             class="grid gap-3"
                             @submit.prevent="registerCustomer"
                         >
-                            <label class="grid gap-1 text-xs font-bold text-stone-800">
-                                Poora naam *
+                            <label class="grid min-w-0 gap-1 text-xs font-bold text-stone-800">
+                                Full name *
                                 <input
                                     v-model="registerForm.name"
                                     type="text"
                                     required
                                     maxlength="255"
-                                    placeholder="Jaise: Ramesh Thakur"
-                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                    placeholder="e.g. Ramesh Thakur"
+                                    class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"
                                 >
                             </label>
-                            <label class="grid gap-1 text-xs font-bold text-stone-800">
+                            <label class="grid min-w-0 gap-1 text-xs font-bold text-stone-800">
                                 Phone number *
                                 <input
                                     v-model="registerForm.phone"
                                     type="tel"
                                     required
                                     maxlength="30"
-                                    placeholder="10 digit mobile number"
-                                    class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"
+                                    placeholder="10-digit mobile number"
+                                    class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"
                                 >
                             </label>
                             <label class="grid gap-1 text-xs font-bold text-stone-800">
@@ -1558,7 +1558,7 @@
                         <div class="rounded-2xl p-5 text-center" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-50' : 'bg-emerald-50'">
                             <span class="mx-auto grid size-14 place-items-center rounded-full text-2xl text-white" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-600' : 'bg-emerald-800'" aria-hidden="true">{{ placedOrder.status === 'pending_payment' ? '⏳' : '✓' }}</span>
                             <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">
-                                {{ placedOrder.status === 'pending_payment' ? 'Payment Pending Hai' : 'Order Confirm Ho Gaya!' }}
+                                {{ placedOrder.status === 'pending_payment' ? 'Payment Pending' : 'Order Confirmed!' }}
                             </h3>
                             <p class="mt-1 text-sm text-stone-700">Order No: <b>{{ placedOrder.order_number }}</b></p>
                             <button
@@ -1583,8 +1583,8 @@
                             v-if="!customerUser"
                             class="grid gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950"
                         >
-                            <p class="font-extrabold">🎁 Is order ko save karein & agle order par coupons paayein!</p>
-                            <p class="text-amber-900">Sirf password set karke account banayein — aapka yeh order aur future discounts turant link ho jayenge.</p>
+                            <p class="font-extrabold">Save this order & unlock member coupons!</p>
+                            <p class="text-amber-900">Set a password to create your account — this order and future discounts will link automatically.</p>
                             <button
                                 type="button"
                                 class="justify-self-start rounded-xl bg-emerald-800 px-4 py-2 text-xs font-bold text-white"
@@ -1612,8 +1612,8 @@
                                 @click="logoutCustomer"
                             >Sign out</button>
                         </div>
-                        <div v-if="ordersLoading" class="py-10 text-center text-sm text-stone-600">Orders load ho rahe hain…</div>
-                        <div v-else-if="myOrders.length === 0" class="py-10 text-center text-sm text-stone-600">Abhi aapka koi order nahi hai.</div>
+                        <div v-if="ordersLoading" class="py-10 text-center text-sm text-stone-600">Loading orders…</div>
+                        <div v-else-if="myOrders.length === 0" class="py-10 text-center text-sm text-stone-600">You have not placed any orders yet.</div>
                         <ul v-else class="grid gap-3">
                             <li
                                 v-for="order in myOrders"
@@ -1661,7 +1661,7 @@
                             v-if="!customerUser && (nursery?.offers?.welcome_discount?.enabled || (nursery?.offers?.coupons?.length ?? 0) > 0)"
                             class="text-center text-[11px] font-semibold text-emerald-900"
                         >
-                            🎁 Guest checkout available · Account par {{ nursery?.offers?.welcome_discount?.label || 'coupons & discounts' }} paayein!
+                            Guest checkout available · Sign up for {{ nursery?.offers?.welcome_discount?.label || 'member coupons & discounts' }}!
                         </p>
                     </div>
                     <div v-else-if="drawerView === 'auth'" class="flex gap-2">

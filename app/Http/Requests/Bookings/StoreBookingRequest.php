@@ -43,7 +43,7 @@ class StoreBookingRequest extends FormRequest
             $itemIds = collect($this->input('lines', []))->pluck('nursery_item_id');
 
             if ($itemIds->count() !== $itemIds->unique()->count()) {
-                $validator->errors()->add('lines', 'Ek booking mein same item ek hi baar add karein.');
+                $validator->errors()->add('lines', 'Add each item only once per booking.');
             }
         }];
     }

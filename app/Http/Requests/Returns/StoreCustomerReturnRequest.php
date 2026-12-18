@@ -36,7 +36,7 @@ class StoreCustomerReturnRequest extends FormRequest
             $lineIds = collect($this->input('items', []))->pluck('booking_line_id');
 
             if ($lineIds->count() !== $lineIds->unique()->count()) {
-                $validator->errors()->add('items', 'Ek return request mein same item ek hi baar add karein.');
+                $validator->errors()->add('items', 'Add each item only once per return request.');
             }
         }];
     }

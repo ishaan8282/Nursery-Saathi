@@ -56,7 +56,7 @@ class UpdateNurseryItemRequest extends FormRequest
             $item = $this->route('item');
 
             if ($item !== null && $this->filled('stock') && $this->integer('stock') < $item->reserved_stock) {
-                $validator->errors()->add('stock', 'Stock reserved bookings se kam nahi ho sakta.');
+                $validator->errors()->add('stock', 'Stock cannot be lower than reserved bookings.');
             }
         }];
     }

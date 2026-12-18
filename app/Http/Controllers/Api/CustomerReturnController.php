@@ -57,7 +57,7 @@ class CustomerReturnController extends Controller
 
             if ($booking->status !== 'delivered') {
                 throw ValidationException::withMessages([
-                    'booking' => 'Return request sirf delivered orders par hi daal sakte hain.',
+                    'booking' => 'Return requests can only be submitted for delivered orders.',
                 ]);
             }
 
@@ -85,7 +85,7 @@ class CustomerReturnController extends Controller
 
                 if (! $line instanceof BookingLine) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.booking_line_id" => 'Selected item is order mein nahi hai.',
+                        "items.{$index}.booking_line_id" => 'Selected item does not belong to this order.',
                     ]);
                 }
 
@@ -94,7 +94,7 @@ class CustomerReturnController extends Controller
 
                 if ($qty > $returnable) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.quantity" => "{$line->item_description}: sirf {$returnable} return ke liye bache hain.",
+                        "items.{$index}.quantity" => "{$line->item_description}: only {$returnable} unit(s) remain returnable.",
                     ]);
                 }
 

@@ -66,13 +66,13 @@ class CustomerAuthController extends Controller
 
         if (! $user instanceof User || ! Hash::check($password, $user->password)) {
             throw ValidationException::withMessages([
-                'login' => ['Phone/email ya password galat hai.'],
+                'login' => ['Invalid phone/email or password.'],
             ]);
         }
 
         if (! $user->is_active) {
             throw ValidationException::withMessages([
-                'login' => ['Yeh account abhi inactive hai.'],
+                'login' => ['This account is currently inactive.'],
             ]);
         }
 

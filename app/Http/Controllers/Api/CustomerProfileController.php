@@ -129,7 +129,7 @@ class CustomerProfileController extends Controller
         $user->update(['password' => $request->validated('password')]);
 
         return response()->json([
-            'message' => 'Password update ho gaya.',
+            'message' => 'Password updated successfully.',
         ]);
     }
 }

@@ -171,7 +171,7 @@ class NurseryItemController extends Controller
             $data = $request->validated();
 
             if (isset($data['stock']) && $data['stock'] < $lockedItem->reserved_stock) {
-                throw ValidationException::withMessages(['stock' => 'Stock reserved bookings se kam nahi ho sakta.']);
+                throw ValidationException::withMessages(['stock' => 'Stock cannot be lower than reserved bookings.']);
             }
 
             $lockedItem->update($data);
@@ -188,7 +188,7 @@ class NurseryItemController extends Controller
             $lockedItem = NurseryItem::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedItem->reserved_stock > 0) {
-                throw ValidationException::withMessages(['item' => 'Confirmed booking mein reserved item delete nahi ho sakta.']);
+                throw ValidationException::withMessages(['item' => 'Cannot delete an item reserved in confirmed bookings.']);
             }
 
             $oldImagePath = $lockedItem->image_path;

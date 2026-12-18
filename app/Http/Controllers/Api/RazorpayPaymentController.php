@@ -37,7 +37,7 @@ class RazorpayPaymentController extends Controller
 
         if ($booking->gateway_order_id !== $data['razorpay_order_id']) {
             throw ValidationException::withMessages([
-                'razorpay_order_id' => 'Order ID match nahi kar rahi hai.',
+                'razorpay_order_id' => 'Order ID does not match.',
             ]);
         }
 
@@ -48,7 +48,7 @@ class RazorpayPaymentController extends Controller
             $data['razorpay_signature'],
         )) {
             throw ValidationException::withMessages([
-                'razorpay_signature' => 'Payment signature verify nahi ho payi.',
+                'razorpay_signature' => 'Could not verify payment signature.',
             ]);
         }
 
@@ -112,7 +112,7 @@ class RazorpayPaymentController extends Controller
         $guestBookingIds = array_map('intval', (array) $request->session()->get('guest_booking_ids', []));
 
         if (! in_array($bookingId, $guestBookingIds, true)) {
-            abort(403, 'Order payment verify karne ke liye Sign In karein ya usi session se try karein.');
+            abort(403, 'Please sign in or retry from the same browser session to verify payment.');
         }
 
         return Booking::withoutGlobalScope(NurseryScope::class)
@@ -133,13 +133,13 @@ class RazorpayPaymentController extends Controller
     {
         if ($booking->status !== 'pending_payment' || $booking->payment_method !== 'razorpay') {
             throw ValidationException::withMessages([
-                'booking' => 'Is order par online payment pending nahi hai.',
+                'booking' => 'No online payment is pending for this order.',
             ]);
         }
 
         if ($booking->expires_at !== null && $booking->expires_at->isPast()) {
             throw ValidationException::withMessages([
-                'booking' => 'Is order ka payment time expire ho chuka hai. Naya order place karein.',
+                'booking' => 'The payment window for this order has expired. Please place a new order.',
             ]);
         }
 

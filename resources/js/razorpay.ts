@@ -46,7 +46,7 @@ function loadRazorpayScript(): Promise<void> {
         script.onload = () => resolve();
         script.onerror = () => {
             scriptPromise = null;
-            reject(new Error('Razorpay checkout script load nahi ho payi.'));
+            reject(new Error('Could not load Razorpay checkout script.'));
         };
         document.head.appendChild(script);
     });
@@ -60,7 +60,7 @@ export async function openRazorpayCheckout(payload: RazorpayCheckoutPayload): Pr
     const Razorpay = window.Razorpay;
 
     if (!Razorpay) {
-        throw new Error('Razorpay available nahi hai.');
+        throw new Error('Razorpay is not available.');
     }
 
     return new Promise((resolve, reject) => {
@@ -82,7 +82,7 @@ export async function openRazorpayCheckout(payload: RazorpayCheckoutPayload): Pr
             modal: {
                 ondismiss: () => {
                     if (!settled) {
-                        reject(new Error('Payment complete hone se pehle popup band ho gaya. Aap Retry Payment ya My Orders se pay kar sakte hain.'));
+                        reject(new Error('Payment popup closed before completion. You can complete it from Retry Payment or My Orders.'));
                     }
                 },
             },

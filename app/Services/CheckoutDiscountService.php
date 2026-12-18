@@ -130,7 +130,7 @@ class CheckoutDiscountService
                     'discount_type' => null,
                     'discount_label' => null,
                     'coupon' => null,
-                    'coupon_error' => 'Coupon apply karne ke liye Sign In karein ya "Account bhi banayein" select karein.',
+                    'coupon_error' => 'Sign in or select "Create an account with this order" above to apply a coupon code.',
                     'welcome_eligible' => false,
                     'welcome_discount_cents' => 0,
                 ];
@@ -215,21 +215,21 @@ class CheckoutDiscountService
     private function validateCoupon(?Coupon $coupon, int $subtotalCents, ?User $user): ?string
     {
         if (! $coupon instanceof Coupon || ! $coupon->is_active) {
-            return 'Yeh coupon code invalid ya abhi band hai.';
+            return 'This coupon code is invalid or currently inactive.';
         }
 
         $now = now();
 
         if ($coupon->starts_at !== null && $coupon->starts_at->isAfter($now)) {
-            return 'Yeh coupon abhi shuru nahi hua hai.';
+            return 'This coupon is not active yet.';
         }
 
         if ($coupon->expires_at !== null && $coupon->expires_at->isBefore($now)) {
-            return 'Yeh coupon expire ho chuka hai.';
+            return 'This coupon has expired.';
         }
 
         if ($coupon->usage_limit !== null && $coupon->used_count >= $coupon->usage_limit) {
-            return 'Is coupon ki total usage limit poori ho chuki hai.';
+            return 'This coupon has reached its maximum usage limit.';
         }
 
         $minOrderCents = (int) round((float) $coupon->min_order_amount * 100);
@@ -237,7 +237,7 @@ class CheckoutDiscountService
         if ($subtotalCents < $minOrderCents) {
             $minFormatted = number_format($minOrderCents / 100, 0);
 
-            return "Is coupon ke liye minimum ₹{$minFormatted} ka order zaroori hai.";
+            return "A minimum order of ₹{$minFormatted} is required for this coupon.";
         }
 
         if ($user instanceof User && $coupon->per_user_limit !== null) {
@@ -250,7 +250,7 @@ class CheckoutDiscountService
                 ->count();
 
             if ($usedByUser >= $coupon->per_user_limit) {
-                return 'Aap is coupon ka maximum limit pehle hi use kar chuke hain.';
+                return 'You have already reached the usage limit for this coupon.';
             }
         }
 

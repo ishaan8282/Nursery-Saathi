@@ -48,9 +48,9 @@ class UpdateCustomerProfileRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'phone.regex' => 'Valid 10-15 digit phone number enter karein.',
-            'phone.unique' => 'Yeh phone number kisi aur account par registered hai.',
-            'email.unique' => 'Yeh email kisi aur account par registered hai.',
+            'phone.regex' => 'Please enter a valid 10–15 digit phone number.',
+            'phone.unique' => 'This phone number is already registered to another account.',
+            'email.unique' => 'This email address is already registered to another account.',
         ];
     }
 

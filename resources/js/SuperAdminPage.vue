@@ -296,7 +296,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
         const validationMessage = payload?.errors
             ? Object.values(payload.errors as Record<string, string[]>).flat()[0]
             : null;
-        throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
+        throw new Error(validationMessage || payload?.message || 'Something went wrong. Please try again.');
     }
 
     return payload as T;
@@ -338,7 +338,7 @@ async function loadDashboard(): Promise<void> {
         recentOnlineOrders.value = result.data.recent_online_orders;
         recentNurseries.value = result.data.recent_nurseries;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Dashboard load nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load dashboard.';
     } finally {
         loading.value = false;
     }
@@ -364,7 +364,7 @@ async function loadNurseries(): Promise<void> {
         nurseryTotal.value = result.meta.total;
     } catch (error) {
         if (requestId === nurseryRequestId) {
-            errorMessage.value = error instanceof Error ? error.message : 'Nursery list load nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery list.';
         }
     } finally {
         if (requestId === nurseryRequestId) loading.value = false;
@@ -388,8 +388,8 @@ async function changeNurseryPage(nextPage: number): Promise<void> {
 async function toggleNursery(nursery: Nursery): Promise<void> {
     const isActive = !nursery.is_active;
     const prompt = isActive
-        ? `${nursery.name} ko active karein?`
-        : `${nursery.name} ko pause karein? Owner sign in nahi kar paayega.`;
+        ? `Activate ${nursery.name}?`
+        : `Pause ${nursery.name}? The owner will not be able to sign in.`;
     if (!window.confirm(prompt)) return;
 
     saving.value = true;
@@ -400,10 +400,10 @@ async function toggleNursery(nursery: Nursery): Promise<void> {
             method: 'PATCH',
             body: JSON.stringify({ is_active: isActive }),
         });
-        showSuccess(`${nursery.name} ${isActive ? 'active' : 'paused'} hai.`);
+        showSuccess(`${nursery.name} is now ${isActive ? 'active' : 'paused'}.`);
         await loadNurseries();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Status update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update status.';
     } finally {
         saving.value = false;
     }
@@ -455,7 +455,7 @@ async function loadNurseryForm(): Promise<void> {
         if (managerAccounts.value.length > 0) selectManager(managerAccounts.value[0]);
         else selectedManagerId.value = null;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Nursery details load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery details.';
     } finally {
         loading.value = false;
     }
@@ -485,9 +485,9 @@ async function saveManager(): Promise<void> {
         );
         managerAccounts.value = managerAccounts.value.map((manager) => manager.id === result.data.id ? result.data : manager);
         selectManager(result.data);
-        showSuccess('Manager account update ho gaya hai.');
+        showSuccess('Manager account updated.');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Manager account update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update manager account.';
     } finally {
         saving.value = false;
     }
@@ -508,9 +508,9 @@ async function createExtraManager(): Promise<void> {
         selectManager(result.data);
         showAddManagerForm.value = false;
         Object.assign(newManagerForm, { name: '', email: '', password: '', password_confirmation: '' });
-        showSuccess('Naya nursery manager add ho gaya.');
+        showSuccess('New nursery manager added.');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Manager add nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not add manager.';
     } finally {
         saving.value = false;
     }
@@ -518,7 +518,7 @@ async function createExtraManager(): Promise<void> {
 
 async function deleteManagerAccount(manager: ManagerAccount): Promise<void> {
     const match = nurseryEditMatch.value;
-    if (!match || !window.confirm(`${manager.name} ka manager account remove karein?`)) return;
+    if (!match || !window.confirm(`Remove manager account for ${manager.name}?`)) return;
     saving.value = true;
     errorMessage.value = '';
 
@@ -527,9 +527,9 @@ async function deleteManagerAccount(manager: ManagerAccount): Promise<void> {
         managerAccounts.value = managerAccounts.value.filter((entry) => entry.id !== manager.id);
         selectedManagerId.value = managerAccounts.value[0]?.id ?? null;
         if (managerAccounts.value[0]) selectManager(managerAccounts.value[0]);
-        showSuccess('Manager account remove ho gaya.');
+        showSuccess('Manager account removed.');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Manager remove nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not remove manager.';
     } finally {
         saving.value = false;
     }
@@ -547,7 +547,7 @@ async function loadNurseryItemsList(page = 1): Promise<void> {
         nurseryItemsLastPage.value = result.meta.last_page;
         nurseryItemsTotal.value = result.meta.total;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Nursery items load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery items.';
     }
 }
 
@@ -564,7 +564,7 @@ async function toggleNurseryItemModeration(item: AdminNurseryItem): Promise<void
         nurseryItems.value = nurseryItems.value.map((entry) => entry.id === item.id ? result.data : entry);
         showSuccess(`${item.variety.name} ${result.data.is_active ? 'active' : 'hidden'} kar diya gaya.`);
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Item status update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update item status.';
     } finally {
         saving.value = false;
     }
@@ -582,7 +582,7 @@ async function loadNurseryBookingsList(page = 1): Promise<void> {
         nurseryBookingsLastPage.value = result.meta.last_page;
         nurseryBookingsTotal.value = result.meta.total;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Nursery bookings load nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery bookings.';
     }
 }
 
@@ -615,15 +615,15 @@ async function saveNursery(): Promise<void> {
                     razorpay_enabled: nurseryForm.razorpay_enabled,
                 }),
             });
-            showSuccess('Nursery details aur storefront controls save ho gaye.');
+            showSuccess('Nursery details and storefront controls saved.');
             return;
         }
 
         await request('/api/admin/nurseries', { method: 'POST', body: JSON.stringify(nurseryForm) });
-        showSuccess('Nursery aur owner account create ho gaye hain.');
+        showSuccess('Nursery and owner account created.');
         navigateTo('/app/admin/nurseries');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Nursery save nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not save nursery.';
     } finally {
         saving.value = false;
     }
@@ -649,7 +649,7 @@ async function loadUsers(page = userPage.value): Promise<void> {
         userLastPage.value = result.meta.last_page;
         userTotal.value = result.meta.total;
     } catch (error) {
-        if (requestId === userRequestId) errorMessage.value = error instanceof Error ? error.message : 'Users load nahi hue.';
+        if (requestId === userRequestId) errorMessage.value = error instanceof Error ? error.message : 'Could not load users.';
     } finally {
         if (requestId === userRequestId) loading.value = false;
     }
@@ -696,10 +696,10 @@ async function createUserAccount(): Promise<void> {
             password: '',
             password_confirmation: '',
         });
-        showSuccess('Naya user account create ho gaya.');
+        showSuccess('New user account created.');
         await loadUsers(1);
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'User create nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not create user.';
     } finally {
         saving.value = false;
     }
@@ -721,7 +721,7 @@ async function inspectUser(user: AdminUser): Promise<void> {
             password_confirmation: '',
         });
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'User details load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load user details.';
     }
 }
 
@@ -745,10 +745,10 @@ async function saveInspectedUser(): Promise<void> {
         inspectingUser.value = response.data;
         userEditForm.password = '';
         userEditForm.password_confirmation = '';
-        showSuccess('User account update ho gaya.');
+        showSuccess('User account updated.');
         await loadUsers(userPage.value);
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'User update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update user.';
     } finally {
         saving.value = false;
     }
@@ -756,7 +756,7 @@ async function saveInspectedUser(): Promise<void> {
 
 async function quickToggleUserActive(user: AdminUser): Promise<void> {
     const nextActive = !user.is_active;
-    if (!window.confirm(`${user.name} ko ${nextActive ? 'activate' : 'suspend'} karein?`)) return;
+    if (!window.confirm(`${nextActive ? 'Activate' : 'Suspend'} ${user.name}?`)) return;
     saving.value = true;
     errorMessage.value = '';
     try {
@@ -770,10 +770,10 @@ async function quickToggleUserActive(user: AdminUser): Promise<void> {
                 is_active: nextActive,
             }),
         });
-        showSuccess(`${user.name} ab ${nextActive ? 'Active' : 'Suspended'} hai.`);
+        showSuccess(`${user.name} is now ${nextActive ? 'Active' : 'Suspended'}.`);
         await loadUsers(userPage.value);
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'User status update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update user status.';
     } finally {
         saving.value = false;
     }
@@ -798,7 +798,7 @@ async function loadGlobalOrders(page = ordersPage.value): Promise<void> {
         ordersLastPage.value = result.meta.last_page;
         ordersTotal.value = result.meta.total;
     } catch (error) {
-        if (requestId === orderRequestId) errorMessage.value = error instanceof Error ? error.message : 'Orders load nahi hue.';
+        if (requestId === orderRequestId) errorMessage.value = error instanceof Error ? error.message : 'Could not load orders.';
     } finally {
         if (requestId === orderRequestId) loading.value = false;
     }
@@ -818,7 +818,7 @@ async function loadGlobalReturns(): Promise<void> {
         const result = await request<Page<typeof globalReturns.value[number]>>('/api/admin/returns');
         globalReturns.value = result.data;
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Returns load nahi hue.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load returns.';
     } finally {
         loading.value = false;
     }
@@ -834,7 +834,7 @@ async function loadVarietyNurseries(searchTerm = ''): Promise<void> {
     try {
         result = await request<Page<Nursery>>(`/api/admin/nurseries?${nurseryQuery.toString()}`);
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Nursery list load nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery list.';
         return;
     } finally {
         nurseryOptionsLoading.value = false;
@@ -884,7 +884,7 @@ async function loadNurseryVarieties(): Promise<void> {
         varietyTotal.value = result.meta.total;
     } catch (error) {
         if (requestId === varietyRequestId) {
-            errorMessage.value = error instanceof Error ? error.message : 'Variety list load nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load variety list.';
         }
     } finally {
         if (requestId === varietyRequestId) varietyListLoading.value = false;
@@ -913,7 +913,7 @@ async function changeVarietyPage(nextPage: number): Promise<void> {
 async function setVarietyActive(variety: NurseryVariety): Promise<void> {
     if (selectedNurseryId.value === null) return;
     const isActive = variety.is_active !== true;
-    if (!isActive && !window.confirm(`${variety.name} ko is nursery mein disable karein? Iske saare items public list se hide honge.`)) return;
+    if (!isActive && !window.confirm(`Disable ${variety.name} for this nursery? All of its items will be hidden from the public storefront.`)) return;
 
     saving.value = true;
     errorMessage.value = '';
@@ -923,10 +923,10 @@ async function setVarietyActive(variety: NurseryVariety): Promise<void> {
             method: 'PATCH',
             body: JSON.stringify({ is_active: isActive }),
         });
-        showSuccess(`${variety.name} ${isActive ? 'is nursery mein active' : 'is nursery mein disabled'} hai.`);
+        showSuccess(`${variety.name} is now ${isActive ? 'active' : 'disabled'} in this nursery.`);
         await loadNurseryVarieties();
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Variety status update nahi hua.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not update variety status.';
     } finally {
         saving.value = false;
     }
@@ -940,10 +940,10 @@ async function saveVariety(): Promise<void> {
         const fruitType = varietyForm.fruit_type === '__new__' ? newFruitType.value.trim() : varietyForm.fruit_type;
         await request('/api/varieties', { method: 'POST', body: JSON.stringify({ ...varietyForm, fruit_type: fruitType }) });
         varietyForm.name = '';
-        showSuccess('Variety master mein add ho gayi hai.');
+        showSuccess('Variety added to master list.');
         navigateTo('/app/admin/varieties');
     } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.';
+        errorMessage.value = error instanceof Error ? error.message : 'Could not add variety.';
     } finally {
         saving.value = false;
     }
@@ -971,7 +971,7 @@ async function loadCurrentSection(): Promise<void> {
         try {
             await Promise.all([loadVarietyNurseries(), loadFruitTypes()]);
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Nursery list load nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load nursery list.';
         }
     } else {
         await loadNurseries();
@@ -1010,7 +1010,7 @@ onBeforeUnmount(() => {
                 Nursery Saathi <span class="hidden text-sm font-semibold text-stone-500 sm:inline">· Super Admin</span>
             </a>
             <div class="flex items-center gap-3">
-                <span class="hidden text-sm text-stone-600 sm:inline">Namaste, {{ props.userName }}</span>
+                <span class="hidden text-sm text-stone-600 sm:inline">Welcome, {{ props.userName }}</span>
                 <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-semibold text-stone-700" @click="emit('logout')">Sign out</button>
             </div>
         </header>
@@ -1045,9 +1045,9 @@ onBeforeUnmount(() => {
                     <div>
                         <p class="text-sm font-semibold text-emerald-800">Platform Overview</p>
                         <h1 class="mt-1 text-3xl font-bold tracking-tight">Super Admin Dashboard</h1>
-                        <p class="mt-1 text-sm text-stone-600">Sabhi nurseries, registered users aur online orders ka live summary.</p>
+                        <p class="mt-1 text-sm text-stone-600">Live summary of all nurseries, registered users, and online orders.</p>
                     </div>
-                    <div v-if="loading && !dashboardSummary" class="py-12 text-center text-stone-600">Dashboard load ho raha hai…</div>
+                    <div v-if="loading && !dashboardSummary" class="py-12 text-center text-stone-600">Loading dashboard…</div>
                     <template v-else-if="dashboardSummary">
                         <div class="grid grid-cols-2 gap-3 xl:grid-cols-3">
                             <article class="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
@@ -1088,7 +1088,7 @@ onBeforeUnmount(() => {
                                     <h2 class="font-bold text-stone-950">Recent Online Orders</h2>
                                     <a href="/app/admin/orders" class="text-xs font-bold text-emerald-800" @click="navigateFromLink($event, '/app/admin/orders')">View all →</a>
                                 </div>
-                                <p v-if="recentOnlineOrders.length === 0" class="py-6 text-center text-sm text-stone-600">Abhi koi online order nahi aaya.</p>
+                                <p v-if="recentOnlineOrders.length === 0" class="py-6 text-center text-sm text-stone-600">No online orders yet.</p>
                                 <ul v-else class="grid gap-2.5">
                                     <li v-for="order in recentOnlineOrders" :key="order.id" class="flex items-center justify-between gap-3 rounded-2xl border border-stone-100 p-3 text-sm">
                                         <div class="min-w-0">
@@ -1147,10 +1147,10 @@ onBeforeUnmount(() => {
                             </label>
                         </div>
 
-                        <div v-if="loading" class="py-10 text-center text-stone-600" role="status">Nursery list load ho rahi hai…</div>
+                        <div v-if="loading" class="py-10 text-center text-stone-600" role="status">Loading nurseries…</div>
                         <div v-else-if="nurseries.length === 0" class="rounded-2xl bg-stone-50 px-5 py-10 text-center">
-                            <p class="font-bold">Nursery nahi mili</p>
-                            <p class="mt-1 text-sm text-stone-600">Search ya status filter badal kar dekhein.</p>
+                            <p class="font-bold">No nurseries found</p>
+                            <p class="mt-1 text-sm text-stone-600">Try adjusting your search or status filter.</p>
                         </div>
                         <div v-else class="grid gap-4">
                             <ul class="grid gap-3 sm:hidden">
@@ -1204,7 +1204,7 @@ onBeforeUnmount(() => {
                         <div>
                             <a href="/app/admin/nurseries" class="text-sm font-bold text-emerald-800" @click="navigateFromLink($event, '/app/admin/nurseries')">← Back to nurseries</a>
                             <h1 class="mt-3 text-3xl font-bold tracking-tight">{{ isNurseryEdit ? nurseryForm.name || 'Nursery Control Center' : 'Add a nursery' }}</h1>
-                            <p class="mt-1 text-sm leading-6 text-stone-600">{{ isNurseryEdit ? 'Nursery profile, storefront overrides, managers, stock moderation aur orders control karein.' : 'Nursery aur owner account ek saath banayein.' }}</p>
+                            <p class="mt-1 text-sm leading-6 text-stone-600">{{ isNurseryEdit ? 'Manage nursery profile, storefront overrides, managers, stock moderation, and orders.' : 'Create a nursery and its owner account together.' }}</p>
                         </div>
                         <a
                             v-if="isNurseryEdit && nurseryForm.slug"
@@ -1215,7 +1215,7 @@ onBeforeUnmount(() => {
                         >Open public store ↗</a>
                     </div>
 
-                    <div v-if="loading" class="py-8 text-center text-stone-600" role="status">Nursery details load ho rahi hain…</div>
+                    <div v-if="loading" class="py-8 text-center text-stone-600" role="status">Loading nursery details…</div>
 
                     <template v-else>
                         <div v-if="isNurseryEdit && editingNurseryStats" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -1276,7 +1276,7 @@ onBeforeUnmount(() => {
                             <template v-if="isNurseryCreate">
                                 <div class="grid gap-1 border-t border-stone-200 pt-4">
                                     <h2 class="font-bold">Owner sign in</h2>
-                                    <p class="text-sm text-stone-600">Owner ko ye email aur password share karein.</p>
+                                    <p class="text-sm text-stone-600">Share this email and password with the nursery owner.</p>
                                 </div>
                                 <label class="grid gap-2 text-sm font-bold">Owner name<input v-model="nurseryForm.manager.name" required maxlength="255" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal"></label>
                                 <label class="grid gap-2 text-sm font-bold">Owner email<input v-model="nurseryForm.manager.email" type="email" required maxlength="255" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal"></label>
@@ -1291,7 +1291,7 @@ onBeforeUnmount(() => {
                             <div class="flex flex-wrap items-start justify-between gap-3">
                                 <div>
                                     <h2 class="text-xl font-bold">Nursery managers</h2>
-                                    <p class="mt-1 text-sm text-stone-600">Managers add, edit, suspend ya password reset karein.</p>
+                                    <p class="mt-1 text-sm text-stone-600">Add, edit, suspend, or reset passwords for managers.</p>
                                 </div>
                                 <button type="button" class="min-h-11 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white" @click="showAddManagerForm = !showAddManagerForm">{{ showAddManagerForm ? 'Close' : '+ Add manager' }}</button>
                             </div>
@@ -1304,7 +1304,7 @@ onBeforeUnmount(() => {
                                 <button type="submit" :disabled="saving" class="min-h-11 rounded-xl bg-emerald-800 px-4 font-bold text-white sm:col-span-2">{{ saving ? 'Creating…' : 'Create manager' }}</button>
                             </form>
 
-                            <div v-if="managerAccounts.length === 0" class="rounded-2xl bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">Is nursery ke liye manager account nahi mila.</div>
+                            <div v-if="managerAccounts.length === 0" class="rounded-2xl bg-stone-50 px-4 py-6 text-center text-sm text-stone-600">No manager account found for this nursery.</div>
                             <template v-else>
                                 <div class="grid gap-2">
                                     <div v-for="manager in managerAccounts" :key="manager.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3" :class="selectedManagerId === manager.id ? 'border-emerald-700 bg-emerald-50' : 'border-stone-200 bg-white'">
@@ -1336,11 +1336,11 @@ onBeforeUnmount(() => {
                             <div class="flex flex-wrap items-end justify-between gap-3">
                                 <div>
                                     <h2 class="text-xl font-bold">Stock moderation ({{ nurseryItemsTotal }})</h2>
-                                    <p class="text-xs text-stone-600">Kisi galat ya spam item ko public storefront se hide/show karein.</p>
+                                    <p class="text-xs text-stone-600">Hide or show any inappropriate or spam item on the public storefront.</p>
                                 </div>
                                 <input v-model="nurseryItemsSearch" type="search" placeholder="Search variety" class="min-h-11 rounded-xl border px-3 text-sm" @input="loadNurseryItemsList(1)">
                             </div>
-                            <p v-if="nurseryItems.length === 0" class="py-8 text-center text-sm text-stone-600">Is nursery mein koi stock item nahi hai.</p>
+                            <p v-if="nurseryItems.length === 0" class="py-8 text-center text-sm text-stone-600">This nursery has no stock items yet.</p>
                             <ul v-else class="grid gap-2.5">
                                 <li v-for="item in nurseryItems" :key="item.id" class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 p-3.5 text-sm">
                                     <div>
@@ -1371,7 +1371,7 @@ onBeforeUnmount(() => {
                                     <option value="manual">Manual bookings</option>
                                 </select>
                             </div>
-                            <p v-if="nurseryBookings.length === 0" class="py-8 text-center text-sm text-stone-600">Koi booking/order nahi mila.</p>
+                            <p v-if="nurseryBookings.length === 0" class="py-8 text-center text-sm text-stone-600">No bookings or orders found.</p>
                             <ul v-else class="grid gap-2.5">
                                 <li v-for="booking in nurseryBookings" :key="booking.id" class="grid gap-1.5 rounded-2xl border border-stone-200 p-3.5 text-sm">
                                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1445,8 +1445,8 @@ onBeforeUnmount(() => {
                             </select>
                         </div>
 
-                        <div v-if="loading" class="py-10 text-center text-stone-600">Users load ho rahe hain…</div>
-                        <p v-else-if="users.length === 0" class="py-8 text-center text-sm text-stone-600">Koi user nahi mila.</p>
+                        <div v-if="loading" class="py-10 text-center text-stone-600">Loading users…</div>
+                        <p v-else-if="users.length === 0" class="py-8 text-center text-sm text-stone-600">No users found.</p>
                         <div v-else class="overflow-x-auto">
                             <table class="w-full min-w-[700px] border-collapse text-left text-sm">
                                 <thead>
@@ -1528,7 +1528,7 @@ onBeforeUnmount(() => {
 
                             <div v-if="inspectingUser.role === 'customer'" class="mt-5 border-t pt-4">
                                 <h3 class="text-sm font-bold">Customer Orders ({{ inspectingUserOrders.length }})</h3>
-                                <p v-if="inspectingUserOrders.length === 0" class="mt-2 text-xs text-stone-600">Is customer ka abhi koi order nahi hai.</p>
+                                <p v-if="inspectingUserOrders.length === 0" class="mt-2 text-xs text-stone-600">This customer has no orders yet.</p>
                                 <ul v-else class="mt-2 grid gap-2">
                                     <li v-for="order in inspectingUserOrders" :key="order.id" class="flex justify-between rounded-xl border p-2.5 text-xs">
                                         <span><b>{{ order.order_number ?? `#${order.id}` }}</b> · {{ order.nursery?.name }} · {{ order.booking_date }}</span>
@@ -1555,8 +1555,8 @@ onBeforeUnmount(() => {
                     </div>
 
                     <section v-if="ordersMonitorTab === 'returns'" class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-                        <div v-if="loading" class="py-10 text-center text-stone-600">Returns load ho rahi hain…</div>
-                        <p v-else-if="globalReturns.length === 0" class="py-8 text-center text-sm text-stone-600">Abhi koi return request nahi hai.</p>
+                        <div v-if="loading" class="py-10 text-center text-stone-600">Loading returns…</div>
+                        <p v-else-if="globalReturns.length === 0" class="py-8 text-center text-sm text-stone-600">No return requests yet.</p>
                         <ul v-else class="grid gap-3">
                             <li v-for="ret in globalReturns" :key="ret.id" class="grid gap-2 rounded-2xl border border-stone-200 p-4 text-sm">
                                 <div class="flex flex-wrap items-start justify-between gap-2">
@@ -1591,8 +1591,8 @@ onBeforeUnmount(() => {
                             </select>
                         </div>
 
-                        <div v-if="loading" class="py-10 text-center text-stone-600">Orders load ho rahe hain…</div>
-                        <p v-else-if="globalOrders.length === 0" class="py-8 text-center text-sm text-stone-600">Koi order nahi mila.</p>
+                        <div v-if="loading" class="py-10 text-center text-stone-600">Loading orders…</div>
+                        <p v-else-if="globalOrders.length === 0" class="py-8 text-center text-sm text-stone-600">No orders found.</p>
                         <ul v-else class="grid gap-3">
                             <li v-for="order in globalOrders" :key="order.id" class="grid gap-2 rounded-2xl border border-stone-200 p-4 text-sm">
                                 <div class="flex flex-wrap items-start justify-between gap-2">
@@ -1628,13 +1628,13 @@ onBeforeUnmount(() => {
                         <div>
                             <p class="text-sm font-semibold text-emerald-800">Global master · Per nursery control</p>
                             <h1 class="mt-1 text-3xl font-bold tracking-tight">Varieties</h1>
-                            <p class="mt-1 max-w-2xl text-sm leading-6 text-stone-600">Har nursery ka active status alag hai. Disable karne par us nursery ke saare variety items public page se hide honge.</p>
+                            <p class="mt-1 max-w-2xl text-sm leading-6 text-stone-600">Each nursery manages its own active status. Disabling a variety hides all of its items from that nursery's public storefront.</p>
                         </div>
                         <a v-if="!isVarietyCreate" href="/app/admin/varieties/create" class="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="navigateFromLink($event, '/app/admin/varieties/create')">+ Add variety</a>
                     </div>
 
                     <section v-if="isVarietyCreate" class="mx-auto grid w-full max-w-xl gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7">
-                        <div><a href="/app/admin/varieties" class="text-sm font-bold text-emerald-800" @click="navigateFromLink($event, '/app/admin/varieties')">← Back to varieties</a><h2 class="mt-3 text-2xl font-bold">Add global variety</h2><p class="mt-1 text-sm text-stone-600">Sabhi nurseries ke liye fruit type aur variety name add karein.</p></div>
+                        <div><a href="/app/admin/varieties" class="text-sm font-bold text-emerald-800" @click="navigateFromLink($event, '/app/admin/varieties')">← Back to varieties</a><h2 class="mt-3 text-2xl font-bold">Add global variety</h2><p class="mt-1 text-sm text-stone-600">Add a fruit type and variety name available to all nurseries.</p></div>
                         <form class="grid gap-4" @submit.prevent="saveVariety">
                             <label class="grid gap-2 text-sm font-bold">Fruit type
                                 <select v-model="varietyForm.fruit_type" required class="min-h-12 rounded-xl border border-stone-300 bg-white px-4 text-base font-normal">
@@ -1644,7 +1644,7 @@ onBeforeUnmount(() => {
                             </label>
                             <label v-if="varietyForm.fruit_type === '__new__'" class="grid gap-2 text-sm font-bold">New fruit type
                                 <input v-model="newFruitType" required maxlength="80" pattern="[A-Za-z0-9_-]+" placeholder="e.g. kiwi" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal">
-                                <span class="text-xs font-normal text-stone-500">Letters, numbers, hyphen ya underscore use karein.</span>
+                                <span class="text-xs font-normal text-stone-500">Use letters, numbers, hyphens, or underscores.</span>
                             </label>
                             <label class="grid gap-2 text-sm font-bold">Variety name<input v-model="varietyForm.name" required maxlength="150" placeholder="Super Chief" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal"></label>
                             <button type="submit" :disabled="saving" class="min-h-14 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-60">{{ saving ? 'Saving…' : 'Save variety' }}</button>
@@ -1666,10 +1666,10 @@ onBeforeUnmount(() => {
                                 <input v-model="varietySearch" type="search" placeholder="Apple, Fuyu…" class="min-h-12 rounded-xl border border-stone-300 px-4 text-base font-normal text-stone-900" @input="searchVarieties">
                             </label>
                         </div>
-                        <p v-if="varietyNurseries.length === 0 && !varietyListLoading" class="rounded-2xl bg-stone-50 px-4 py-7 text-center text-sm text-stone-600">Pehle nursery add karein. Uske baad yahan variety status manage hoga.</p>
-                        <p v-else class="text-sm text-stone-600">Nursery active hone ke saath, public page par variety tabhi dikhegi jab stock item active ho aur stock available ho.</p>
-                        <div v-if="varietyListLoading" class="py-8 text-center text-stone-600" role="status">Varieties load ho rahi hain…</div>
-                        <p v-else-if="varietyNurseries.length > 0 && nurseryVarieties.length === 0" class="rounded-2xl bg-stone-50 px-5 py-8 text-center text-sm text-stone-600">Is search se variety nahi mili.</p>
+                        <p v-if="varietyNurseries.length === 0 && !varietyListLoading" class="rounded-2xl bg-stone-50 px-4 py-7 text-center text-sm text-stone-600">Add a nursery first to manage variety availability here.</p>
+                        <p v-else class="text-sm text-stone-600">Along with an active nursery, a variety appears publicly only when at least one stock item is active and in stock.</p>
+                        <div v-if="varietyListLoading" class="py-8 text-center text-stone-600" role="status">Loading varieties…</div>
+                        <p v-else-if="varietyNurseries.length > 0 && nurseryVarieties.length === 0" class="rounded-2xl bg-stone-50 px-5 py-8 text-center text-sm text-stone-600">No varieties matched this search.</p>
                         <div v-else class="grid gap-4">
                         <ul v-if="nurseryVarieties.length > 0" class="grid gap-3 sm:hidden">
                             <li v-for="variety in nurseryVarieties" :key="variety.id" class="grid gap-3 rounded-2xl border border-stone-200 p-4">

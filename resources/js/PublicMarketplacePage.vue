@@ -216,7 +216,7 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
 
     if (!response.ok) {
         const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
-        throw new Error(validationMessage || payload?.message || 'Request fail ho gayi. Dobara try karein.');
+        throw new Error(validationMessage || payload?.message || 'Request failed. Please try again.');
     }
 
     return payload as T;
@@ -275,7 +275,7 @@ async function loadMarketplace(page = 1): Promise<void> {
         totalItems.value = response.meta.total;
     } catch (error) {
         if (requestId === latestRequest) {
-            errorMessage.value = error instanceof Error ? error.message : 'Products load nahi hue.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load products.';
         }
     } finally {
         if (requestId === latestRequest) loading.value = false;
@@ -388,9 +388,9 @@ async function addToCart(item: MarketplaceItem, forceReplace = false): Promise<v
         cart.value = response.data;
         switchNurseryCandidate.value = null;
         closeCompareModal();
-        showCartNotice(`${item.variety.name} (${item.nursery.name}) cart mein add ho gaya.`);
+        showCartNotice(`Added ${item.variety.name} (${item.nursery.name}) to cart.`);
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Cart mein add nahi hua.';
+        cartError.value = error instanceof Error ? error.message : 'Could not add item to cart.';
         openCartDrawer('cart');
     } finally {
         cartBusy.value = false;
@@ -409,7 +409,7 @@ async function updateCartQuantity(cartItem: CartItemEntry, quantity: number): Pr
         cart.value = response.data;
         if (response.data.items_count === 0) setStoredCartNursery(null);
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Quantity update nahi hui.';
+        cartError.value = error instanceof Error ? error.message : 'Could not update quantity.';
     } finally {
         cartBusy.value = false;
     }
@@ -427,7 +427,7 @@ async function removeCartItem(cartItem: CartItemEntry): Promise<void> {
         cart.value = response.data;
         if (response.data.items_count === 0) setStoredCartNursery(null);
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Item remove nahi hua.';
+        cartError.value = error instanceof Error ? error.message : 'Could not remove item.';
     } finally {
         cartBusy.value = false;
     }
@@ -456,7 +456,7 @@ async function loadMyOrders(): Promise<void> {
         const response = await apiRequest<{ data: PlacedOrder[] }>('/api/customer/orders');
         myOrders.value = response.data;
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Orders load nahi hue.';
+        cartError.value = error instanceof Error ? error.message : 'Could not load orders.';
     } finally {
         ordersLoading.value = false;
     }
@@ -478,7 +478,7 @@ async function loginCustomer(): Promise<void> {
         await loadActiveCart();
         await continueAfterAuth();
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Sign in nahi ho paya.';
+        cartError.value = error instanceof Error ? error.message : 'Sign in failed.';
     } finally {
         cartBusy.value = false;
     }
@@ -501,7 +501,7 @@ async function registerCustomer(): Promise<void> {
         await loadActiveCart();
         await continueAfterAuth();
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Account nahi ban paya.';
+        cartError.value = error instanceof Error ? error.message : 'Could not create account.';
     } finally {
         cartBusy.value = false;
     }
@@ -515,7 +515,7 @@ async function logoutCustomer(): Promise<void> {
         myOrders.value = [];
         await loadActiveCart();
         if (drawerView.value === 'checkout' || drawerView.value === 'orders') drawerView.value = 'cart';
-        showCartNotice('Sign out ho gaye.');
+        showCartNotice('Signed out.');
     } finally {
         cartBusy.value = false;
     }
@@ -588,7 +588,7 @@ async function continueAfterAuth(): Promise<void> {
     }
 
     closeCartDrawer();
-    showCartNotice(`Namaste ${customerUser.value?.name ?? ''}!`);
+    showCartNotice(`Welcome, ${customerUser.value?.name ?? ''}!`);
 }
 
 function openCartDrawer(view: 'cart' | 'auth' | 'checkout' | 'success' | 'orders' = 'cart'): void {
@@ -640,7 +640,7 @@ async function retryPlacedOrderPayment(): Promise<void> {
         );
         await verifyAndConfirmMarketplaceRazorpay(slug, response.data.id, response.razorpay);
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+        cartError.value = error instanceof Error ? error.message : 'Payment verification failed.';
     } finally {
         cartBusy.value = false;
     }
@@ -692,11 +692,11 @@ async function submitCheckout(): Promise<void> {
             try {
                 await verifyAndConfirmMarketplaceRazorpay(nurserySlug, payload.data.id, payload.razorpay);
             } catch (paymentError) {
-                cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment complete nahi hui. Retry karein.';
+                cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment was not completed. Please retry.';
             }
         }
     } catch (error) {
-        cartError.value = error instanceof Error ? error.message : 'Order place nahi hua. Dobara try karein.';
+        cartError.value = error instanceof Error ? error.message : 'Could not place order. Please try again.';
     } finally {
         cartBusy.value = false;
     }
@@ -785,15 +785,15 @@ onBeforeUnmount(() => {
                 <div class="pointer-events-none absolute -right-12 -top-16 size-64 rounded-full border-[28px] border-emerald-800/40" aria-hidden="true"></div>
                 <div class="relative grid gap-4 lg:max-w-3xl">
                     <p class="text-xs font-bold uppercase tracking-[0.18em] text-emerald-200">Verified Fruit Nurseries Marketplace</p>
-                    <h1 class="text-2xl font-extrabold tracking-tight sm:text-4xl">Sahi variety, sahi rate — seedha nursery se kharidein</h1>
-                    <p class="text-sm leading-6 text-emerald-100 sm:text-base">Sabhi registered nurseries ke plants aur budwood ke rates compare karein, aur apni pasand ki nursery se online order karein.</p>
+                    <h1 class="text-2xl font-extrabold tracking-tight sm:text-4xl">Right variety, best rate — buy directly from verified nurseries</h1>
+                    <p class="text-sm leading-6 text-emerald-100 sm:text-base">Compare plant and budwood prices across all registered nurseries and order online from the nursery you choose.</p>
 
                     <div class="relative mt-1">
                         <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg text-stone-500" aria-hidden="true">⌕</span>
                         <input
                             v-model="searchText"
                             type="search"
-                            placeholder="Variety, fruit ya nursery search karein (e.g. Super Chief, Fuji, Shimla)"
+                            placeholder="Search variety, fruit type, or nursery (e.g. Super Chief, Fuji, Shimla)"
                             class="min-h-13 w-full rounded-2xl bg-white pl-11 pr-4 text-base text-stone-900 outline-none placeholder:text-stone-500 focus:ring-2 focus:ring-emerald-300"
                             @input="searchProducts"
                         >
@@ -812,7 +812,7 @@ onBeforeUnmount(() => {
                 <div class="flex items-end justify-between gap-3">
                     <div>
                         <h2 class="text-lg font-extrabold text-stone-950 sm:text-xl">Registered Nurseries</h2>
-                        <p class="text-xs text-stone-600">Kisi nursery par click karke uske products filter karein ya store page kholein.</p>
+                        <p class="text-xs text-stone-600">Click any nursery to filter its catalogue or visit its storefront.</p>
                     </div>
                     <button
                         v-if="selectedNurseryId > 0"
@@ -924,8 +924,8 @@ onBeforeUnmount(() => {
             <div v-else-if="items.length === 0" class="grid justify-items-center gap-3 rounded-3xl border border-dashed border-stone-300 bg-white px-5 py-12 text-center">
                 <span class="grid size-14 place-items-center rounded-full bg-emerald-50 text-3xl" aria-hidden="true">🌱</span>
                 <div>
-                    <h3 class="font-bold text-stone-950">Is filter mein koi product nahi mila</h3>
-                    <p class="mt-1 text-sm text-stone-600">Search ya filters clear karke sabhi nurseries ke products dekhein.</p>
+                    <h3 class="font-bold text-stone-950">No products matched these filters</h3>
+                    <p class="mt-1 text-sm text-stone-600">Clear your search or filters to browse items across all nurseries.</p>
                 </div>
                 <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-5 text-sm font-bold" @click="clearFilters">Clear all filters</button>
             </div>
@@ -1043,7 +1043,7 @@ onBeforeUnmount(() => {
                     </div>
                     <button type="button" class="grid size-9 place-items-center rounded-xl border text-lg font-bold" @click="closeCompareModal">×</button>
                 </div>
-                <div v-if="compareLoading" class="py-10 text-center text-sm text-stone-600">Rates compare ho rahe hain…</div>
+                <div v-if="compareLoading" class="py-10 text-center text-sm text-stone-600">Comparing nursery rates…</div>
                 <ul v-else class="mt-4 grid gap-3">
                     <li v-for="(offer, index) in compareOffers" :key="offer.id" class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4" :class="index === 0 ? 'border-emerald-700 bg-emerald-50/40' : 'border-stone-200'">
                         <div class="grid gap-1">
@@ -1076,13 +1076,13 @@ onBeforeUnmount(() => {
         <!-- Switch Nursery Cart Prompt -->
         <div v-if="switchNurseryCandidate" class="fixed inset-0 z-50 grid place-items-center bg-stone-950/50 p-4" role="dialog" aria-modal="true">
             <div class="grid w-full max-w-md gap-4 rounded-3xl bg-white p-6 shadow-2xl">
-                <h2 class="text-lg font-extrabold text-stone-950">Doosri nursery se add karein?</h2>
+                <h2 class="text-lg font-extrabold text-stone-950">Start cart with a different nursery?</h2>
                 <p class="text-sm leading-6 text-stone-600">
-                    Aapke cart mein abhi <b>{{ activeCartNursery?.name }}</b> ke items hain. Ek order mein ek hi nursery ke items book hote hain.
+                    Your cart currently contains items from <b>{{ activeCartNursery?.name }}</b>. Each order can include items from one nursery at a time.
                 </p>
                 <div class="grid gap-2 sm:grid-cols-2">
-                    <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-bold" @click="switchNurseryCandidate = null; openCartDrawer('cart')">Purana cart dekhein</button>
-                    <button type="button" :disabled="cartBusy" class="min-h-11 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white" @click="addToCart(switchNurseryCandidate!, true)">Naya cart start karein</button>
+                    <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-bold" @click="switchNurseryCandidate = null; openCartDrawer('cart')">Keep current cart</button>
+                    <button type="button" :disabled="cartBusy" class="min-h-11 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white" @click="addToCart(switchNurseryCandidate!, true)">Start new cart</button>
                 </div>
             </div>
         </div>
@@ -1112,13 +1112,13 @@ onBeforeUnmount(() => {
                     <button type="button" class="grid size-10 place-items-center rounded-xl border border-stone-300 text-xl font-bold text-stone-700" @click="closeCartDrawer">×</button>
                 </header>
 
-                <div class="flex-1 overflow-y-auto px-5 py-4">
+                <div class="flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">
                     <div v-if="cartError" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-900" role="alert">{{ cartError }}</div>
 
                     <template v-if="drawerView === 'cart'">
                         <div v-if="!cart || cart.items.length === 0" class="grid justify-items-center gap-3 py-14 text-center">
                             <span class="grid size-16 place-items-center rounded-full bg-emerald-50 text-3xl" aria-hidden="true">🛒</span>
-                            <p class="font-bold text-stone-900">Aapka cart abhi khali hai</p>
+                            <p class="font-bold text-stone-900">Your cart is currently empty</p>
                         </div>
                         <ul v-else class="grid gap-3">
                             <li v-for="entry in cart.items" :key="entry.id" class="grid gap-2 rounded-2xl border border-stone-200 p-3.5">
@@ -1147,15 +1147,15 @@ onBeforeUnmount(() => {
                             <button type="button" class="min-h-10 rounded-lg text-sm font-bold" :class="authMode === 'register' ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-600'" @click="authMode = 'register'; cartError = ''">Create Account</button>
                         </div>
                         <form v-if="authMode === 'login'" id="mp-login-form" class="grid gap-3" @submit.prevent="loginCustomer">
-                            <label class="grid gap-1 text-xs font-bold">Phone number ya Email *<input v-model="loginForm.login" type="text" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Password *<input v-model="loginForm.password" type="password" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Phone number or Email *<input v-model="loginForm.login" type="text" required class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Password *<input v-model="loginForm.password" type="password" required class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                         </form>
                         <form v-else id="mp-register-form" class="grid gap-3" @submit.prevent="registerCustomer">
-                            <label class="grid gap-1 text-xs font-bold">Poora naam *<input v-model="registerForm.name" type="text" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Phone number *<input v-model="registerForm.phone" type="tel" required class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Email (optional)<input v-model="registerForm.email" type="email" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Password (min 6) *<input v-model="registerForm.password" type="password" required minlength="6" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
-                            <label class="grid gap-1 text-xs font-bold">Confirm password *<input v-model="registerForm.password_confirmation" type="password" required minlength="6" class="min-h-11 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Full name *<input v-model="registerForm.name" type="text" required class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Phone number *<input v-model="registerForm.phone" type="tel" required class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Email (optional)<input v-model="registerForm.email" type="email" class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Password (min 6) *<input v-model="registerForm.password" type="password" required minlength="6" class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
+                            <label class="grid min-w-0 gap-1 text-xs font-bold">Confirm password *<input v-model="registerForm.password_confirmation" type="password" required minlength="6" class="min-h-11 w-full min-w-0 rounded-xl border border-stone-300 px-3 text-base font-normal"></label>
                         </form>
                     </div>
 
@@ -1177,10 +1177,10 @@ onBeforeUnmount(() => {
                     <div v-else-if="drawerView === 'success' && placedOrder" class="grid gap-4 py-4">
                         <div class="rounded-2xl p-5 text-center" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-50' : 'bg-emerald-50'">
                             <span class="mx-auto grid size-14 place-items-center rounded-full text-2xl text-white" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-600' : 'bg-emerald-800'">{{ placedOrder.status === 'pending_payment' ? '⏳' : '✓' }}</span>
-                            <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">{{ placedOrder.status === 'pending_payment' ? 'Payment Pending Hai' : 'Order Confirm Ho Gaya!' }}</h3>
+                            <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">{{ placedOrder.status === 'pending_payment' ? 'Payment Pending' : 'Order Confirmed!' }}</h3>
                             <p class="mt-1 text-sm text-stone-700">Order No: <b>{{ placedOrder.order_number }}</b></p>
                             <p v-if="Number(placedOrder.discount_amount ?? 0) > 0" class="mt-1 text-xs font-bold text-emerald-800">
-                                🎉 Saved ₹{{ formatInr(placedOrder.discount_amount ?? 0) }} ({{ placedOrder.coupon_code || 'Welcome Off' }})
+                                Saved ₹{{ formatInr(placedOrder.discount_amount ?? 0) }} ({{ placedOrder.coupon_code || 'Welcome Offer' }})
                             </p>
                             <button v-if="placedOrder.status === 'pending_payment'" type="button" :disabled="cartBusy" class="mt-3 min-h-11 rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white" @click="retryPlacedOrderPayment">{{ cartBusy ? 'Opening Razorpay…' : 'Complete Online Payment' }}</button>
                         </div>
@@ -1188,8 +1188,8 @@ onBeforeUnmount(() => {
                             v-if="!customerUser"
                             class="grid gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950"
                         >
-                            <p class="font-extrabold">🎁 Is order ko save karein & agle order par coupons paayein!</p>
-                            <p class="text-amber-900">Sirf password set karke account banayein — aapka yeh order aur future discounts turant link ho jayenge.</p>
+                            <p class="font-extrabold">Save this order & unlock member coupons!</p>
+                            <p class="text-amber-900">Set a password to create your account — this order and future discounts will link automatically.</p>
                             <button
                                 type="button"
                                 class="justify-self-start rounded-xl bg-emerald-800 px-4 py-2 text-xs font-bold text-white"
@@ -1203,8 +1203,8 @@ onBeforeUnmount(() => {
                             <span>Signed in as <b>{{ customerUser?.name }}</b></span>
                             <button type="button" class="font-bold text-red-700 underline" @click="logoutCustomer">Sign out</button>
                         </div>
-                        <div v-if="ordersLoading" class="py-10 text-center text-sm text-stone-600">Orders load ho rahe hain…</div>
-                        <div v-else-if="myOrders.length === 0" class="py-10 text-center text-sm text-stone-600">Abhi aapka koi order nahi hai.</div>
+                        <div v-if="ordersLoading" class="py-10 text-center text-sm text-stone-600">Loading orders…</div>
+                        <div v-else-if="myOrders.length === 0" class="py-10 text-center text-sm text-stone-600">You have not placed any orders yet.</div>
                         <ul v-else class="grid gap-3">
                             <li v-for="order in myOrders" :key="order.id" class="grid gap-2 rounded-2xl border border-stone-200 p-3.5 text-sm">
                                 <div class="flex items-start justify-between gap-2">
@@ -1231,7 +1231,7 @@ onBeforeUnmount(() => {
                             v-if="!customerUser && (activeStore?.offers?.welcome_discount?.enabled || (activeStore?.offers?.coupons?.length ?? 0) > 0)"
                             class="text-center text-[11px] font-semibold text-emerald-900"
                         >
-                            🎁 Guest checkout available · Account par {{ activeStore?.offers?.welcome_discount?.label || 'coupons & discounts' }} paayein!
+                            Guest checkout available · Sign up for {{ activeStore?.offers?.welcome_discount?.label || 'member coupons & discounts' }}!
                         </p>
                     </div>
                     <button v-else-if="drawerView === 'auth'" type="submit" :form="authMode === 'login' ? 'mp-login-form' : 'mp-register-form'" :disabled="cartBusy" class="min-h-12 w-full rounded-xl bg-emerald-800 px-5 font-bold text-white">{{ cartBusy ? 'Please wait…' : authMode === 'login' ? 'Sign in & Continue' : 'Create account & Continue' }}</button>

@@ -44,11 +44,11 @@ class UpdateStoreSettingsRequest extends FormRequest
         return [function (Validator $validator): void {
             if ($this->boolean('online_orders_enabled')) {
                 if (! $this->boolean('pickup_enabled') && ! $this->boolean('delivery_enabled')) {
-                    $validator->errors()->add('pickup_enabled', 'Online orders chalu rakhne ke liye Self-Pickup ya Home Delivery mein se kam se kam ek option ON rakhein.');
+                    $validator->errors()->add('pickup_enabled', 'Enable at least Self-Pickup or Home Delivery to keep online orders active.');
                 }
 
                 if (! $this->boolean('cod_enabled') && ! $this->boolean('razorpay_enabled')) {
-                    $validator->errors()->add('cod_enabled', 'Kam se kam ek payment method (COD ya Razorpay) ON rakhein.');
+                    $validator->errors()->add('cod_enabled', 'Enable at least one payment method (COD or Razorpay).');
                 }
             }
 
@@ -60,7 +60,7 @@ class UpdateStoreSettingsRequest extends FormRequest
                     || ($nursery?->razorpay_key_secret !== null && $nursery->razorpay_key_secret !== '');
 
                 if ($keyId === '' || ! $hasSecret) {
-                    $validator->errors()->add('razorpay_key_id', 'Razorpay ON karne ke liye Key ID aur Key Secret dono zaroori hain.');
+                    $validator->errors()->add('razorpay_key_id', 'Both Razorpay Key ID and Key Secret are required to enable Razorpay.');
                 }
             }
         }];

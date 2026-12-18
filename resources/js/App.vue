@@ -130,7 +130,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
         const validationMessage = payload?.errors
             ? Object.values(payload.errors as Record<string, string[]>).flat()[0]
             : null;
-        throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
+        throw new Error(validationMessage || payload?.message || 'Something went wrong. Please try again.');
     }
 
     return payload as T;
@@ -166,7 +166,7 @@ async function loadManagerData(): Promise<void> {
         if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
     } catch (error) {
         if (requestId === managerDataRequest) {
-            itemError.value = error instanceof Error ? error.message : 'Stock list load nahi hui.';
+            itemError.value = error instanceof Error ? error.message : 'Could not load stock list.';
         }
     } finally {
         if (requestId === managerDataRequest) itemLoading.value = false;
@@ -221,7 +221,7 @@ async function login(): Promise<void> {
         user.value = result.data;
         loginForm.password = '';
     } catch (error) {
-        formError.value = error instanceof Error ? error.message : 'Login nahi ho paya.';
+        formError.value = error instanceof Error ? error.message : 'Unable to sign in.';
     } finally {
         saving.value = false;
     }
@@ -241,7 +241,7 @@ async function saveVariety(): Promise<void> {
         await loadManagerData();
         itemForm.variety_id = result.data.id;
     } catch (error) {
-        varietyError.value = error instanceof Error ? error.message : 'Variety add nahi hui.';
+        varietyError.value = error instanceof Error ? error.message : 'Could not add variety.';
     } finally {
         saving.value = false;
     }
@@ -284,7 +284,7 @@ async function createItem(): Promise<void> {
         });
         await loadManagerData();
     } catch (error) {
-        itemError.value = error instanceof Error ? error.message : 'Item save nahi hua.';
+        itemError.value = error instanceof Error ? error.message : 'Could not save item.';
     } finally {
         saving.value = false;
     }
@@ -314,7 +314,7 @@ async function updateItem(item: NurseryItem): Promise<void> {
         editingItemId.value = null;
         await loadManagerData();
     } catch (error) {
-        itemError.value = error instanceof Error ? error.message : 'Item update nahi hua.';
+        itemError.value = error instanceof Error ? error.message : 'Could not update item.';
     } finally {
         saving.value = false;
     }
@@ -322,7 +322,7 @@ async function updateItem(item: NurseryItem): Promise<void> {
 
 async function toggleItem(item: NurseryItem): Promise<void> {
     const nextActive = !item.is_active;
-    if (!window.confirm(`${item.variety.name} ${item.type} ko ${nextActive ? 'active' : 'disable'} karein?`)) return;
+    if (!window.confirm(`${nextActive ? 'Activate' : 'Disable'} ${item.variety.name} (${item.type})?`)) return;
 
     try {
         await request(`/api/items/${item.id}`, {
@@ -331,18 +331,18 @@ async function toggleItem(item: NurseryItem): Promise<void> {
         });
         await loadManagerData();
     } catch (error) {
-        itemError.value = error instanceof Error ? error.message : 'Status update nahi hua.';
+        itemError.value = error instanceof Error ? error.message : 'Could not update status.';
     }
 }
 
 async function deleteItem(item: NurseryItem): Promise<void> {
-    if (!window.confirm(`${item.variety.name} ${item.type} item ko list se delete karein? Aap ise baad mein dobara add kar sakte hain.`)) return;
+    if (!window.confirm(`Delete ${item.variety.name} (${item.type}) from your inventory? You can add it again later.`)) return;
 
     try {
         await request(`/api/items/${item.id}`, { method: 'DELETE' });
         await loadManagerData();
     } catch (error) {
-        itemError.value = error instanceof Error ? error.message : 'Item delete nahi hua.';
+        itemError.value = error instanceof Error ? error.message : 'Could not delete item.';
     }
 }
 
@@ -356,7 +356,7 @@ async function logout(): Promise<void> {
         varieties.value = [];
         window.location.replace('/login');
     } catch (error) {
-        logoutError.value = error instanceof Error ? error.message : 'Sign out nahi ho paya. Dobara try karein.';
+        logoutError.value = error instanceof Error ? error.message : 'Could not sign out. Please try again.';
     }
 }
 
@@ -395,9 +395,9 @@ onMounted(() => {
 
         <section v-else-if="!user" class="mx-auto grid w-full max-w-md flex-1 content-center gap-6 py-10">
             <div class="space-y-2 text-center">
-                <p class="text-sm font-bold uppercase tracking-widest text-emerald-800">Aapka nursery, aapke haath</p>
+                <p class="text-sm font-bold uppercase tracking-widest text-emerald-800">Nursery Management</p>
                 <h1 class="text-3xl font-bold tracking-tight text-stone-950">Welcome back</h1>
-                <p class="text-base leading-7 text-stone-600">Apne nursery account mein sign in karein.</p>
+                <p class="text-base leading-7 text-stone-600">Sign in to manage your nursery account.</p>
             </div>
 
             <form class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm sm:p-7" @submit.prevent="login">
@@ -419,8 +419,8 @@ onMounted(() => {
         <SuperAdminPage v-else-if="isSuperAdmin" :user-name="user.name" @logout="logout" />
 
         <section v-else-if="user.role === 'customer'" class="mx-auto grid max-w-md flex-1 content-center gap-4 py-10 text-center">
-            <h1 class="text-2xl font-bold text-stone-950">Namaste, {{ user.name }}</h1>
-            <p class="text-sm text-stone-600">Aap customer account se signed in hain. Apni profile aur orders dekhne ke liye My Account kholein, ya nursery owner login ke liye sign out karein.</p>
+            <h1 class="text-2xl font-bold text-stone-950">Welcome, {{ user.name }}</h1>
+            <p class="text-sm text-stone-600">You are signed in with a customer account. Open My Account to manage your profile and orders, or sign out to access the nursery dashboard.</p>
             <div class="flex flex-wrap justify-center gap-3">
                 <a href="/account" class="inline-flex min-h-11 items-center rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white">Open My Account</a>
                 <a href="/" class="inline-flex min-h-11 items-center rounded-xl border border-stone-300 px-5 text-sm font-bold">Browse Shop</a>
@@ -431,8 +431,8 @@ onMounted(() => {
         <section v-else class="grid flex-1 content-start gap-6 py-7">
             <div>
                 <p class="text-sm font-semibold text-emerald-800">{{ user.nursery?.name ?? 'Nursery Manager' }}</p>
-                <h1 class="mt-1 text-3xl font-bold tracking-tight">Namaste, {{ user.name }}</h1>
-                <p class="mt-2 text-stone-600">Plants aur budwood ka stock aur rate yahan manage karein.</p>
+                <h1 class="mt-1 text-3xl font-bold tracking-tight">Welcome, {{ user.name }}</h1>
+                <p class="mt-2 text-stone-600">Manage stock and pricing for plants and budwood.</p>
                 <a v-if="user.nursery?.slug" :href="`/n/${user.nursery.slug}`" target="_blank" rel="noopener" class="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-emerald-800 bg-white px-4 text-sm font-bold text-emerald-900">Open public nursery page</a>
             </div>
 
@@ -441,7 +441,7 @@ onMounted(() => {
                     <form class="grid gap-4 rounded-3xl border border-emerald-900/10 bg-emerald-50/70 p-5 sm:p-6" @submit.prevent="createItem">
                         <div>
                             <h2 class="text-xl font-bold">Add stock item</h2>
-                            <p class="mt-1 text-sm leading-6 text-stone-600">Har plant age ya budwood ko alag item rakhein.</p>
+                            <p class="mt-1 text-sm leading-6 text-stone-600">Create separate items for each plant age or budwood variant.</p>
                         </div>
 
                         <label class="grid gap-2 text-sm font-semibold">Fruit variety
@@ -450,7 +450,7 @@ onMounted(() => {
                                 <option v-for="variety in varieties" :key="variety.id" :value="variety.id">{{ variety.fruit_type }} · {{ variety.name }}</option>
                             </select>
                         </label>
-                        <p v-if="varieties.length === 0" class="text-sm text-stone-600">Variety nahi mili? Neeche “Add missing variety” dabayein.</p>
+                        <p v-if="varieties.length === 0" class="text-sm text-stone-600">Variety not listed? Click “Add missing variety” below.</p>
 
                         <div class="grid grid-cols-2 gap-2 rounded-xl bg-white p-1">
                             <button type="button" class="min-h-11 rounded-lg text-sm font-bold" :class="itemForm.type === 'plant' ? 'bg-emerald-800 text-white' : 'text-stone-700'" @click="itemForm.type = 'plant'">Plant</button>
@@ -514,7 +514,7 @@ onMounted(() => {
                     <div class="flex flex-wrap items-end justify-between gap-3">
                         <div>
                             <h2 class="text-xl font-bold">Stock items</h2>
-                            <p class="mt-1 text-sm text-stone-600">{{ inventoryTotal }} items · Stock sirf aapko dikhta hai.</p>
+                            <p class="mt-1 text-sm text-stone-600">{{ inventoryTotal }} items · Stock counts are visible only to you.</p>
                         </div>
                         <input v-model="inventorySearch" type="search" placeholder="Search variety" class="min-h-11 w-full rounded-xl border border-stone-300 px-3 text-sm outline-none focus:border-emerald-700 sm:w-52" @input="searchInventory">
                     </div>
@@ -522,10 +522,10 @@ onMounted(() => {
                         <button v-for="filter in inventoryFilters" :key="filter" type="button" class="min-h-10 rounded-lg text-xs font-bold capitalize sm:text-sm" :class="inventoryFilter === filter ? 'bg-white text-emerald-900 shadow-sm' : 'text-stone-600'" @click="filterInventoryByType(filter)">{{ filter === 'all' ? 'All' : filter === 'budwood' ? 'Budwood' : 'Plants' }}</button>
                     </div>
                     <p v-if="itemError" class="rounded-xl bg-red-50 px-4 py-3 text-sm leading-6 text-red-800" role="alert">{{ itemError }}</p>
-                    <div v-if="itemLoading" class="py-8 text-center text-stone-600" role="status">Stock load ho raha hai…</div>
+                    <div v-if="itemLoading" class="py-8 text-center text-stone-600" role="status">Loading stock…</div>
                     <div v-else-if="items.length === 0" class="rounded-2xl bg-stone-50 px-5 py-8 text-center">
-                        <p class="font-semibold">Is list mein item nahi hai</p>
-                        <p class="mt-1 text-sm text-stone-600">Naya plant ya budwood item add karne ke liye form bharein.</p>
+                        <p class="font-semibold">No items in this list</p>
+                        <p class="mt-1 text-sm text-stone-600">Use the form to add a new plant or budwood item.</p>
                     </div>
                     <ul v-else class="grid gap-3">
                         <li v-for="item in items" :key="item.id" class="grid gap-3 rounded-2xl border border-stone-200 p-4">

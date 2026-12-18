@@ -230,7 +230,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         const payload = response.status === 204 ? null : await response.json().catch(() => null);
         if (!response.ok) {
             const validationMessage = payload?.errors ? Object.values(payload.errors as Record<string, string[]>).flat()[0] : null;
-            throw new Error(validationMessage || payload?.message || 'Kuch gadbad ho gayi. Dobara try karein.');
+            throw new Error(validationMessage || payload?.message || 'Something went wrong. Please try again.');
         }
         return payload as T;
     }
@@ -259,11 +259,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         if (!line || !item || !Number.isInteger(line.quantity) || line.quantity < 1) return '';
 
         if (bookingLines.value.filter((entry) => entry.nursery_item_id === line.nursery_item_id).length > 1) {
-            return 'Same item ko ek booking mein ek hi baar add karein.';
+            return 'Add each item only once per booking.';
         }
 
         if (line.quantity > item.available_stock) {
-            return `Is item ke sirf ${item.available_stock} available hain, quantity ${line.quantity} hai. Quantity kam karein.`;
+            return `Only ${item.available_stock} available for this item (requested ${line.quantity}). Please reduce the quantity.`;
         }
 
         return '';
@@ -313,7 +313,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             varietyTotal.value = result.meta.total;
             if (!itemForm.variety_id && varieties.value.length > 0) itemForm.variety_id = varieties.value[0].id;
         } catch (error) {
-            if (requestId === varietyRequestId) errorMessage.value = error instanceof Error ? error.message : 'Varieties load nahi hui.';
+            if (requestId === varietyRequestId) errorMessage.value = error instanceof Error ? error.message : 'Could not load varieties.';
         } finally {
             if (requestId === varietyRequestId) varietyListLoading.value = false;
         }
@@ -344,7 +344,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             itemPage.value = result.meta.current_page;
             itemLastPage.value = result.meta.last_page;
         } catch (error) {
-            if (requestId === latestLoad) errorMessage.value = error instanceof Error ? error.message : 'Stock list load nahi hui.';
+            if (requestId === latestLoad) errorMessage.value = error instanceof Error ? error.message : 'Could not load stock list.';
         } finally {
             if (requestId === latestLoad) loading.value = false;
         }
@@ -416,10 +416,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             if (itemImageInput.value) itemImageInput.value.value = '';
             stockFormOpen.value = false;
             itemPage.value = 1;
-            showSuccess('Stock item add ho gaya hai.');
+            showSuccess('Stock item added.');
             await loadItems(1);
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Stock item save nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not save stock item.';
         } finally {
             saving.value = false;
         }
@@ -450,10 +450,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             if (itemEditImagePreview.value) URL.revokeObjectURL(itemEditImagePreview.value);
             itemEditImagePreview.value = '';
             editingItemId.value = null;
-            showSuccess('Price aur stock update ho gaya hai.');
+            showSuccess('Price and stock updated.');
             await loadItems();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Item update nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not update item.';
         } finally { saving.value = false; }
     }
 
@@ -471,20 +471,20 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
 
     async function toggleItem(item: Item): Promise<void> {
         const nextActive = !item.is_active;
-        if (!window.confirm(`${item.variety.name} ko ${nextActive ? 'show' : 'hide'} karein?`)) return;
+        if (!window.confirm(`${nextActive ? 'Show' : 'Hide'} ${item.variety.name}?`)) return;
         try {
             await request(`/api/items/${item.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
             await loadItems();
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item status update nahi hua.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not update item status.'; }
     }
 
     async function deleteItem(item: Item): Promise<void> {
-        if (!window.confirm(`${item.variety.name} ${item.age_label ?? 'budwood'} item delete karein?`)) return;
+        if (!window.confirm(`Delete ${item.variety.name} (${item.age_label ?? 'budwood'})?`)) return;
         try {
             await request(`/api/items/${item.id}`, { method: 'DELETE' });
-            showSuccess('Item delete ho gaya hai.');
+            showSuccess('Item deleted.');
             await loadItems();
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Item delete nahi hua.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not delete item.'; }
     }
 
     async function saveVariety(): Promise<void> {
@@ -495,9 +495,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             await request('/api/varieties', { method: 'POST', body: JSON.stringify({ ...varietyForm, fruit_type: fruitType }) });
             varietyForm.name = '';
             newFruitType.value = '';
-            showSuccess('Variety master mein add ho gayi. Ab is variety ka stock item bana sakte hain.');
+            showSuccess('Variety added to master list. You can now add stock items for it.');
             await Promise.all([loadVarieties(1), loadFruitTypes()]);
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Variety add nahi hui.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not add variety.'; }
         finally { saving.value = false; }
     }
 
@@ -510,10 +510,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 method: 'PATCH',
                 body: JSON.stringify({ is_active: nextActive }),
             });
-            showSuccess(`${variety.name} ${nextActive ? 'aapki nursery mein enabled' : 'aapki nursery mein disabled'} hai.`);
+            showSuccess(`${variety.name} ${nextActive ? 'enabled' : 'disabled'} for your nursery.`);
             await loadVarieties(1);
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Variety status update nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not update variety status.';
         } finally {
             saving.value = false;
         }
@@ -530,7 +530,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             customerPage.value = result.meta.current_page;
             customerLastPage.value = result.meta.last_page;
             customerTotal.value = result.meta.total;
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customers load nahi hue.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not load customers.'; }
         finally { loading.value = false; }
     }
 
@@ -544,7 +544,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         errorMessage.value = '';
         try {
             const result = await request<{ data: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(form) });
-            showSuccess('Customer save ho gaya hai.');
+            showSuccess('Customer saved.');
             if (section.value === 'customers') {
                 Object.assign(customerForm, { name: '', phone: '', village_city: '', address: '', notes: '', aadhaar: '' });
                 customerFormOpen.value = false;
@@ -552,7 +552,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             }
             return result.data;
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Customer save nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not save customer.';
             return null;
         } finally { saving.value = false; }
     }
@@ -568,7 +568,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             if (requestId === customerDetailRequestId) customerDetail.value = result.data;
         } catch (error) {
             if (requestId === customerDetailRequestId) {
-                customerDetailError.value = error instanceof Error ? error.message : 'Customer details load nahi hue.';
+                customerDetailError.value = error instanceof Error ? error.message : 'Could not load customer details.';
             }
         } finally {
             if (requestId === customerDetailRequestId) customerDetailLoading.value = false;
@@ -603,7 +603,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 const query = new URLSearchParams({ search: bookingCustomerSearch.value.trim(), per_page: '10' });
                 const result = await request<Page<Customer>>(`/api/customers?${query.toString()}`);
                 customerMatches.value = result.data;
-            } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer search nahi hui.'; }
+            } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Customer search failed.'; }
         }, 250);
     }
 
@@ -638,12 +638,12 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             bookingPage.value = result.meta.current_page;
             bookingLastPage.value = result.meta.last_page;
             bookingTotal.value = result.meta.total;
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Bookings load nahi hui.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not load bookings.'; }
         finally { loading.value = false; }
     }
 
     async function saveBooking(): Promise<void> {
-        if (!selectedCustomer.value) { errorMessage.value = 'Pehle customer select ya add karein.'; return; }
+        if (!selectedCustomer.value) { errorMessage.value = 'Please select or add a customer first.'; return; }
         saving.value = true;
         errorMessage.value = '';
         try {
@@ -662,22 +662,22 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             Object.assign(bookingForm, { booking_date: new Date().toISOString().slice(0, 10), expected_delivery_date: '', requirement_notes: '' });
             bookingLines.value = [{ nursery_item_id: 0, quantity: 1 }];
             bookingFormOpen.value = false;
-            showSuccess('Booking save ho gayi. Confirm karne par stock reserve hoga.');
+            showSuccess('Booking saved. Confirm it to reserve stock.');
             await loadBookings(1);
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking save nahi hui.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not save booking.'; }
         finally { saving.value = false; }
     }
 
     async function updateBookingStatus(booking: Booking, status: 'confirmed' | 'delivered' | 'cancelled'): Promise<void> {
-        const prompt = status === 'confirmed' ? 'Booking confirm karke stock reserve karein?' : status === 'delivered' ? 'Delivered mark karke stock deduct karein?' : 'Booking cancel karke reservation release karein?';
+        const prompt = status === 'confirmed' ? 'Confirm booking and reserve stock?' : status === 'delivered' ? 'Mark delivered and deduct stock?' : 'Cancel booking and release reservation?';
         if (!window.confirm(prompt)) return;
         saving.value = true;
         errorMessage.value = '';
         try {
             await request(`/api/bookings/${booking.id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
-            showSuccess(status === 'confirmed' ? 'Booking confirm hui; stock reserve ho gaya.' : status === 'delivered' ? 'Delivery save hui; stock update ho gaya.' : 'Booking cancel hui; stock reservation release ho gaya.');
+            showSuccess(status === 'confirmed' ? 'Booking confirmed and stock reserved.' : status === 'delivered' ? 'Marked delivered and stock updated.' : 'Booking cancelled and stock reservation released.');
             await loadBookings();
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Booking status update nahi hua.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not update booking status.'; }
         finally { saving.value = false; }
     }
 
@@ -697,9 +697,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         try {
             await request(`/api/bookings/${paymentBookingId.value}/payments`, { method: 'POST', body: JSON.stringify(paymentForm) });
             paymentBookingId.value = null;
-            showSuccess('Payment entry save ho gayi.');
+            showSuccess('Payment recorded.');
             await loadBookings();
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Payment save nahi hui.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not save payment.'; }
         finally { saving.value = false; }
     }
 
@@ -710,7 +710,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             const query = new URLSearchParams({ from: reportFrom.value, to: reportTo.value, page: String(page), per_page: '10' });
             report.value = await request<Report>(`/api/reports/sales?${query.toString()}`);
             reportPage.value = report.value.meta.current_page;
-        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Report load nahi hui.'; }
+        } catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not load report.'; }
         finally { loading.value = false; }
     }
 
@@ -738,7 +738,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             storeSettingsForm.welcome_discount_min_order = Number(s.welcome_discount_min_order ?? 0);
             storeSettingsLoaded.value = true;
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Store settings load nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load store settings.';
         } finally {
             loading.value = false;
         }
@@ -770,9 +770,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             storeSettingsForm.has_razorpay_webhook_secret = response.data.has_razorpay_webhook_secret;
             storeSettingsForm.razorpay_key_secret = '';
             storeSettingsForm.razorpay_webhook_secret = '';
-            showSuccess('Store settings save ho gayi.');
+            showSuccess('Store settings saved.');
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Store settings save nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not save store settings.';
         } finally {
             saving.value = false;
         }
@@ -783,7 +783,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             const response = await request<{ data: CouponEntry[] }>('/api/coupons');
             coupons.value = response.data;
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Coupons load nahi hue.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load coupons.';
         }
     }
 
@@ -834,15 +834,15 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             });
             if (editingCouponId.value !== null) {
                 await request(`/api/coupons/${editingCouponId.value}`, { method: 'PATCH', body });
-                showSuccess('Coupon update ho gaya.');
+                showSuccess('Coupon updated.');
             } else {
                 await request('/api/coupons', { method: 'POST', body });
-                showSuccess('Naya coupon ban gaya!');
+                showSuccess('Coupon created.');
             }
             couponFormOpen.value = false;
             await loadCoupons();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Coupon save nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not save coupon.';
         } finally {
             saving.value = false;
         }
@@ -869,22 +869,22 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             });
             await loadCoupons();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Coupon status update nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not update coupon status.';
         } finally {
             saving.value = false;
         }
     }
 
     async function deleteCoupon(entry: CouponEntry): Promise<void> {
-        if (!window.confirm(`Coupon "${entry.code}" delete karein?`)) return;
+        if (!window.confirm(`Delete coupon "${entry.code}"?`)) return;
         saving.value = true;
         errorMessage.value = '';
         try {
             await request(`/api/coupons/${entry.id}`, { method: 'DELETE' });
-            showSuccess('Coupon delete ho gaya.');
+            showSuccess('Coupon deleted.');
             await loadCoupons();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Coupon delete nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not delete coupon.';
         } finally {
             saving.value = false;
         }
@@ -898,23 +898,23 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             const response = await request<Page<ReturnRequestEntry>>(`/api/returns${query}`);
             returnRequests.value = response.data;
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Return requests load nahi hui.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not load return requests.';
         } finally {
             loading.value = false;
         }
     }
 
     async function reviewReturn(entry: ReturnRequestEntry, action: 'approve' | 'reject'): Promise<void> {
-        const prompt = action === 'approve' ? `Return ${entry.return_number} approve karein?` : `Return ${entry.return_number} reject karein?`;
+        const prompt = action === 'approve' ? `Approve return ${entry.return_number}?` : `Reject return ${entry.return_number}?`;
         if (!window.confirm(prompt)) return;
         saving.value = true;
         errorMessage.value = '';
         try {
             await request(`/api/returns/${entry.id}/review`, { method: 'PATCH', body: JSON.stringify({ action }) });
-            showSuccess(`Return ${entry.return_number} ${action === 'approve' ? 'approve' : 'reject'} ho gayi.`);
+            showSuccess(`Return ${entry.return_number} ${action === 'approve' ? 'approved' : 'rejected'}.`);
             await loadReturns();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Action fail ho gayi.';
+            errorMessage.value = error instanceof Error ? error.message : 'Action failed.';
         } finally {
             saving.value = false;
         }
@@ -947,10 +947,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 }),
             });
             receivingReturnId.value = null;
-            showSuccess('Maal receive ho gaya; healthy stock wapas add ho gaya.');
+            showSuccess('Items received; healthy stock has been added back.');
             await loadReturns();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Receive update nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not update received items.';
         } finally {
             saving.value = false;
         }
@@ -975,10 +975,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 body: JSON.stringify(refundReturnForm),
             });
             refundingReturnId.value = null;
-            showSuccess('Refund issue ho gaya!');
+            showSuccess('Refund issued.');
             await loadReturns();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Refund fail ho gaya.';
+            errorMessage.value = error instanceof Error ? error.message : 'Refund failed.';
         } finally {
             saving.value = false;
         }
@@ -1004,10 +1004,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 body: JSON.stringify(refundBookingForm),
             });
             refundBookingId.value = null;
-            showSuccess('Refund save / process ho gaya.');
+            showSuccess('Refund processed and recorded.');
             await loadBookings();
         } catch (error) {
-            errorMessage.value = error instanceof Error ? error.message : 'Refund process nahi hua.';
+            errorMessage.value = error instanceof Error ? error.message : 'Could not process refund.';
         } finally {
             saving.value = false;
         }
@@ -1030,7 +1030,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 await loadStockPage();
             }
         } catch (error) {
-            if (requestId === sectionLoadId) errorMessage.value = error instanceof Error ? error.message : 'Page load nahi hui.';
+            if (requestId === sectionLoadId) errorMessage.value = error instanceof Error ? error.message : 'Could not load page.';
         }
     }
 
@@ -1149,9 +1149,9 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 >
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                         <div>
-                            <p class="text-sm font-semibold text-emerald-800">Namaste, {{ props.user.name }}</p>
+                            <p class="text-sm font-semibold text-emerald-800">Welcome, {{ props.user.name }}</p>
                             <h1 class="mt-1 text-3xl font-bold tracking-tight">Stock & rates</h1>
-                            <p class="mt-1 text-sm text-stone-600">Stock sirf aapko dikhta hai. Public page par quantity nahi dikhegi.</p>
+                            <p class="mt-1 text-sm text-stone-600">Stock counts are visible only to your nursery and hidden on the public page.</p>
                         </div>
                         <button type="button" :aria-expanded="stockFormOpen" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="stockFormOpen = !stockFormOpen">{{ stockFormOpen ? 'Close form' : '+ Add stock item' }}</button>
                     </div>
@@ -1163,7 +1163,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         >
                             <div>
                                 <h2 class="text-lg font-bold">Add stock item</h2>
-                                <p class="text-sm text-stone-600">Har age ya budwood ko alag item rakhein.</p>
+                                <p class="text-sm text-stone-600">Add a separate item for each plant age or budwood bundle.</p>
                             </div>
                             <label class="grid gap-1.5 text-sm font-bold">Variety
                                 <select
@@ -1185,7 +1185,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <a
                                 href="/app/manager/varieties"
                                 class="text-sm font-bold text-emerald-900 underline underline-offset-2"
-                            >Variety nahi mili? Add variety</a>
+                            >Variety missing? Add variety</a>
                             <div class="grid grid-cols-2 gap-2 rounded-xl bg-white p-1"><button
                                     type="button"
                                     class="min-h-10 rounded-lg text-sm font-bold"
@@ -1285,11 +1285,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 v-if="loading"
                                 class="py-8 text-center text-stone-600"
                                 role="status"
-                            >Stock load ho raha hai…</div>
+                            >Loading stock…</div>
                             <p
                                 v-else-if="items.length === 0"
                                 class="rounded-2xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-600"
-                            >Koi stock item nahi mila.</p>
+                            >No stock items found.</p>
                             <div
                                 v-else
                                 class="grid gap-4"
@@ -1305,7 +1305,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                     >
                                         <div class="flex justify-between gap-3">
                                             <div class="flex min-w-0 items-center gap-3">
-                                                <img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-12 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-12 shrink-0 place-items-center rounded-lg bg-emerald-50 text-xl" role="img" :aria-label="`${item.variety.name} photo load nahi hui`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span>
+                                                <img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-12 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-12 shrink-0 place-items-center rounded-lg bg-emerald-50 text-xl" role="img" :aria-label="`${item.variety.name} photo failed to load`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span>
                                                 <div><p class="font-bold">{{ item.variety.name }}</p><p class="text-xs capitalize text-stone-600">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div>
                                             </div><span
                                                 class="h-fit rounded-full px-2 py-1 text-xs font-bold"
@@ -1360,7 +1360,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                                 :key="item.id"
                                                 class="border-b last:border-0"
                                             >
-                                                <td class="px-3 py-4"><div class="flex items-center gap-3"><img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-10 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-50" role="img" :aria-label="`${item.variety.name} photo load nahi hui`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><div><b>{{ item.variety.name }}</b>
+                                                <td class="px-3 py-4"><div class="flex items-center gap-3"><img v-if="hasWorkingImage(item)" :src="item.image_url || ''" :alt="`${item.variety.name} photo`" class="size-10 shrink-0 rounded-lg object-cover" @error="markImageBroken(item.id)"><span v-else-if="item.image_url" class="grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-50" role="img" :aria-label="`${item.variety.name} photo failed to load`">{{ item.type === 'plant' ? '🌱' : '🪴' }}</span><div><b>{{ item.variety.name }}</b>
                                                     <p class="text-xs capitalize text-stone-500">{{ item.variety.fruit_type }} · {{ item.type === 'plant' ? `${item.age_label} plant` : 'Budwood stick' }}</p></div></div>
                                                 </td>
                                                 <td class="px-3 py-4">₹{{ formatInr(item.price) }} / {{ item.unit }}</td>
@@ -1413,7 +1413,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         <div>
                             <p class="text-sm font-semibold text-emerald-800">Owner managed</p>
                             <h1 class="mt-1 text-3xl font-bold">Varieties</h1>
-                            <p class="mt-1 text-sm text-stone-600">Jo variety aapke paas nahi hai use disable karein. Disabled variety aur uska stock public page par nahi dikhega.</p>
+                            <p class="mt-1 text-sm text-stone-600">Disable varieties you do not carry. Disabled varieties and their stock are hidden from your public page.</p>
                         </div><button
                             type="button"
                             class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white"
@@ -1435,7 +1435,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 pattern="[A-Za-z0-9_-]+"
                                 placeholder="e.g. kiwi"
                                 class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-base font-normal"
-                            ><span class="text-[11px] font-normal text-stone-500">Letters, numbers, hyphen ya underscore use karein.</span></label><label class="grid gap-1 text-xs font-bold">Variety name<input
+                            ><span class="text-[11px] font-normal text-stone-500">Use letters, numbers, hyphens, or underscores.</span></label><label class="grid gap-1 text-xs font-bold">Variety name<input
                                 v-model="varietyForm.name"
                                 required
                                 maxlength="150"
@@ -1494,10 +1494,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </div>
                         </div>
                         <div v-if="varietyListLoading" class="py-8 text-center text-stone-600" role="status">
-                            Varieties load ho rahi hain…
+                            Loading varieties…
                         </div>
                         <div v-else-if="varieties.length === 0" class="grid justify-items-center gap-3 rounded-2xl bg-stone-50 px-4 py-8 text-center">
-                            <p class="text-sm text-stone-600">Is search ya filter mein koi variety nahi mili.</p>
+                            <p class="text-sm text-stone-600">No varieties matched your search or filter.</p>
                             <button
                                 v-if="hasActiveVarietyFilters"
                                 type="button"
@@ -1562,7 +1562,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                         <div>
                             <h1 class="text-3xl font-bold">Customers</h1>
-                            <p class="mt-1 text-sm text-stone-600">{{ customerTotal }} customers · Phone se jaldi search karein.</p>
+                            <p class="mt-1 text-sm text-stone-600">{{ customerTotal }} customers · Search quickly by phone number.</p>
                         </div><button
                             type="button"
                             class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white"
@@ -1614,11 +1614,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         <div
                             v-if="loading"
                             class="py-7 text-center text-stone-600"
-                        >Customers load ho rahe hain…</div>
+                        >Loading customers…</div>
                         <p
                             v-else-if="customers.length === 0"
                             class="py-7 text-center text-sm text-stone-600"
-                        >Customer nahi mile.</p>
+                        >No customers found.</p>
                         <ul
                             v-else-if="!loading"
                             class="grid gap-2 sm:hidden"
@@ -1691,7 +1691,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                         <div>
                             <h1 class="text-3xl font-bold">Bookings</h1>
-                            <p class="mt-1 text-sm text-stone-600">Phone par aaye order yahan record karein. Confirm karne par stock reserve hota hai.</p>
+                            <p class="mt-1 text-sm text-stone-600">Record phone and walk-in orders here. Stock is reserved when confirmed.</p>
                         </div>
                         <button type="button" :aria-expanded="bookingFormOpen" class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white" @click="bookingFormOpen = !bookingFormOpen">{{ bookingFormOpen ? 'Close form' : '+ New booking' }}</button>
                     </div>
@@ -1815,7 +1815,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 class="rounded-xl border bg-white px-3 py-2 text-base font-normal"
                             ></textarea></label>
                         <div class="flex flex-wrap items-center justify-between gap-3">
-                            <div><p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><p class="mt-1 text-xs text-stone-600">Save se pehle stock check hoga. Confirm karne par stock reserve hoga.</p></div><button
+                            <div><p class="font-bold">Estimate: ₹{{ formatInr(bookingEstimate) }}</p><p class="mt-1 text-xs text-stone-600">Stock availability is checked before saving and reserved on confirmation.</p></div><button
                                 type="submit"
                                 :disabled="saving || !bookingFormValid || bookingItems.length === 0"
                                 class="min-h-12 rounded-xl bg-emerald-800 px-5 font-bold text-white disabled:opacity-50"
@@ -1844,11 +1844,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         <div
                             v-if="loading"
                             class="py-8 text-center text-stone-600"
-                        >Bookings load ho rahi hain…</div>
+                        >Loading bookings…</div>
                         <p
                             v-else-if="bookings.length === 0"
                             class="py-8 text-center text-sm text-stone-600"
-                        >Abhi booking nahi hai.</p>
+                        >No bookings yet.</p>
                         <ul
                             v-else
                             class="grid gap-3"
@@ -2021,7 +2021,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     <div class="flex flex-wrap items-end justify-between gap-3">
                         <div>
                             <h1 class="text-3xl font-bold">Returns & Refunds</h1>
-                            <p class="mt-1 text-sm text-stone-600">Customer return requests inspect karein, healthy stock wapas jodein aur Razorpay / manual refund issue karein.</p>
+                            <p class="mt-1 text-sm text-stone-600">Inspect customer return requests, restock healthy plants, and issue Razorpay or manual refunds.</p>
                         </div>
                         <select v-model="returnsStatusFilter" class="min-h-11 rounded-xl border bg-white px-3 text-sm" @change="loadReturns()">
                             <option value="all">All returns</option>
@@ -2033,8 +2033,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         </select>
                     </div>
 
-                    <div v-if="loading" class="py-10 text-center text-stone-600">Returns load ho rahi hain…</div>
-                    <p v-else-if="returnRequests.length === 0" class="rounded-3xl border border-stone-200 bg-white py-10 text-center text-sm text-stone-600">Abhi koi return request nahi hai.</p>
+                    <div v-if="loading" class="py-10 text-center text-stone-600">Loading return requests…</div>
+                    <p v-else-if="returnRequests.length === 0" class="rounded-3xl border border-stone-200 bg-white py-10 text-center text-sm text-stone-600">No return requests yet.</p>
                     <ul v-else class="grid gap-3">
                         <li v-for="entry in returnRequests" :key="entry.id" class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
                             <div class="flex flex-wrap items-start justify-between gap-2">
@@ -2070,7 +2070,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </div>
 
                             <form v-if="receivingReturnId === entry.id" class="grid gap-3 rounded-2xl bg-stone-50 p-4" @submit.prevent="submitReceiveReturn(entry)">
-                                <p class="text-xs font-bold">Har item mein batayein kitne healthy plants wapas stock mein add honge aur kitne damaged hain:</p>
+                                <p class="text-xs font-bold">Specify how many returned plants can be restocked vs damaged for each item:</p>
                                 <div v-for="item in entry.items" :key="item.id" class="grid gap-2 rounded-xl border bg-white p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
                                     <span class="text-sm font-bold">{{ item.item_description }} (Qty: {{ item.quantity }})</span>
                                     <label class="grid gap-1 text-[11px] font-bold">Restock<input v-model.number="receiveForm.items[item.id].restocked_qty" type="number" min="0" :max="item.quantity" class="min-h-9 rounded-lg border px-2 text-sm font-normal"></label>
@@ -2138,7 +2138,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     <div
                         v-if="loading"
                         class="py-10 text-center text-stone-600"
-                    >Report load ho rahi hai…</div>
+                    >Loading report…</div>
                     <template v-else-if="report">
                         <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
                             <article class="rounded-2xl border bg-white p-4">
@@ -2164,7 +2164,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 <p
                                     v-if="report.data.top_products.length === 0"
                                     class="text-sm text-stone-600"
-                                >Selected dates mein deliveries nahi hain.</p>
+                                >No deliveries scheduled for the selected dates.</p>
                                 <ul
                                     v-else
                                     class="grid gap-2"
@@ -2181,7 +2181,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 <p
                                     v-if="report.data.monthly_bookings.length === 0"
                                     class="text-sm text-stone-600"
-                                >Is date range mein bookings nahi hain.</p>
+                                >No bookings in this date range.</p>
                                 <ul
                                     v-else
                                     class="grid grid-cols-2 gap-2 sm:grid-cols-3"
@@ -2204,7 +2204,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <p
                                 v-if="report.data.sales.length === 0"
                                 class="py-5 text-center text-sm text-stone-600"
-                            >Sales data nahi hai.</p>
+                            >No sales data available.</p>
                             <ul
                                 v-else
                                 class="grid gap-3"
@@ -2246,7 +2246,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <p
                                 v-if="report.data.low_stock.length === 0"
                                 class="text-sm text-stone-600"
-                            >Abhi low stock item nahi hai.</p>
+                            >No low stock items.</p>
                             <ul
                                 v-else
                                 class="grid gap-2 sm:grid-cols-2"
@@ -2267,12 +2267,12 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 >
                     <div>
                         <h1 class="text-3xl font-bold">Store settings</h1>
-                        <p class="mt-1 text-sm text-stone-600">Apne public storefront par online ordering, self-pickup, home delivery aur payment options control karein.</p>
+                        <p class="mt-1 text-sm text-stone-600">Control online ordering, self-pickup, home delivery, and payment options on your public storefront.</p>
                     </div>
                     <div
                         v-if="loading && !storeSettingsLoaded"
                         class="py-10 text-center text-stone-600"
-                    >Store settings load ho rahi hain…</div>
+                    >Loading store settings…</div>
                     <form
                         v-else
                         class="grid max-w-2xl gap-5 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm"
@@ -2280,8 +2280,8 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                     >
                         <label class="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-stone-200 p-4">
                             <span>
-                                <b class="block text-sm text-stone-950">Online Cart & Checkout ON karein</b>
-                                <span class="text-xs text-stone-600">Public page par buyers seedha cart mein item add karke order place kar sakenge.</span>
+                                <b class="block text-sm text-stone-950">Enable Online Cart & Checkout</b>
+                                <span class="text-xs text-stone-600">Allow buyers to add items to their cart and place orders directly on your public page.</span>
                             </span>
                             <input v-model="storeSettingsForm.online_orders_enabled" type="checkbox" class="size-5 shrink-0">
                         </label>
@@ -2290,17 +2290,17 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <p class="text-sm font-bold text-stone-950">Delivery / Pickup Options</p>
                             <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
                                 <input v-model="storeSettingsForm.pickup_enabled" type="checkbox" class="size-5">
-                                Self-Pickup from Nursery allow karein
+                                Allow Self-Pickup from Nursery
                             </label>
                             <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
                                 <input v-model="storeSettingsForm.delivery_enabled" type="checkbox" class="size-5">
-                                Home Delivery allow karein
+                                Allow Home Delivery
                             </label>
                             <label
                                 v-if="storeSettingsForm.delivery_enabled"
                                 class="grid gap-1 text-xs font-bold text-stone-700 sm:max-w-xs"
                             >
-                                Delivery fee (₹) — Free ke liye 0 rakhein
+                                Delivery fee (₹) — set 0 for free delivery
                                 <input
                                     v-model.number="storeSettingsForm.delivery_fee"
                                     type="number"
@@ -2325,10 +2325,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 <div v-if="storeSettingsForm.razorpay_enabled" class="grid gap-2 pt-1">
                                     <label class="grid gap-1 font-bold text-stone-700">
                                         Razorpay Key ID
-                                        <input v-model="storeSettingsForm.razorpay_key_id" type="text" placeholder="rzp_live_... ya rzp_test_..." class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
+                                        <input v-model="storeSettingsForm.razorpay_key_id" type="text" placeholder="rzp_live_... or rzp_test_..." class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
                                     </label>
                                     <label class="grid gap-1 font-bold text-stone-700">
-                                        Razorpay Key Secret {{ storeSettingsForm.has_razorpay_key_secret ? '(Saved — badalne ke liye naya daalein)' : '' }}
+                                        Razorpay Key Secret {{ storeSettingsForm.has_razorpay_key_secret ? '(Saved — enter a new one to replace)' : '' }}
                                         <input v-model="storeSettingsForm.razorpay_key_secret" type="password" autocomplete="new-password" placeholder="••••••••" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
                                     </label>
                                     <label class="grid gap-1 font-bold text-stone-700">
@@ -2336,7 +2336,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                         <input v-model="storeSettingsForm.razorpay_webhook_secret" type="password" autocomplete="new-password" placeholder="••••••••" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
                                     </label>
                                     <div v-if="storeSettingsForm.webhook_url" class="rounded-lg border border-stone-200 bg-white p-2.5">
-                                        <p class="font-bold text-stone-700">Webhook URL (Razorpay Dashboard mein paste karein):</p>
+                                        <p class="font-bold text-stone-700">Webhook URL (paste into Razorpay Dashboard):</p>
                                         <code class="mt-1 block break-all text-[11px] text-emerald-900">{{ storeSettingsForm.webhook_url }}</code>
                                     </div>
                                 </div>
@@ -2347,7 +2347,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <p class="text-sm font-bold text-stone-950">Welcome Discount (New Registered Customers)</p>
                             <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold">
                                 <input v-model="storeSettingsForm.welcome_discount_enabled" type="checkbox" class="size-5">
-                                Naye account ke 1st online order par Welcome Discount dein
+                                Offer a Welcome Discount on a new customer's first online order
                             </label>
                             <div v-if="storeSettingsForm.welcome_discount_enabled" class="grid gap-3 sm:grid-cols-3">
                                 <label class="grid gap-1 text-xs font-bold text-stone-700">
@@ -2396,7 +2396,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h2 class="text-lg font-bold text-stone-950">Coupon Codes (Signed-In Customers Only)</h2>
-                                <p class="text-xs text-stone-600">Buyers ko account banane aur repeat orders ke liye promo codes dein.</p>
+                                <p class="text-xs text-stone-600">Create promo codes to encourage buyer signups and repeat orders.</p>
                             </div>
                             <button
                                 type="button"
@@ -2453,7 +2453,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </div>
                             <label class="flex items-center gap-2 text-xs font-bold text-stone-800">
                                 <input v-model="couponForm.is_active" type="checkbox" class="size-4">
-                                Active (customers apply kar sakte hain)
+                                Active (customers can apply this coupon)
                             </label>
                             <div class="flex gap-2">
                                 <button type="submit" :disabled="saving" class="min-h-10 rounded-xl bg-emerald-800 px-4 text-xs font-bold text-white disabled:opacity-50">{{ saving ? 'Saving…' : editingCouponId ? 'Update coupon' : 'Create coupon' }}</button>
@@ -2461,7 +2461,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             </div>
                         </form>
 
-                        <p v-if="coupons.length === 0" class="py-4 text-center text-xs text-stone-500">Abhi koi coupon code nahi banaya gaya hai.</p>
+                        <p v-if="coupons.length === 0" class="py-4 text-center text-xs text-stone-500">No coupon codes created yet.</p>
                         <ul v-else class="grid gap-2.5">
                             <li v-for="coupon in coupons" :key="coupon.id" class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 p-3.5 text-xs">
                                 <div class="grid gap-0.5">
@@ -2514,7 +2514,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 </header>
 
                 <div v-if="customerDetailLoading" class="py-8 text-center text-sm text-stone-600" role="status">
-                    Booking history load ho rahi hai…
+                    Loading booking history…
                 </div>
                 <div v-else-if="customerDetailError" class="grid gap-3 rounded-xl bg-red-50 p-4 text-sm text-red-900" role="alert">
                     <p>{{ customerDetailError }}</p>
@@ -2522,12 +2522,12 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                         type="button"
                         class="min-h-11 justify-self-start rounded-lg border border-red-300 px-4 font-bold"
                         @click="retryCustomerHistory"
-                    >Dobara try karein</button>
+                    >Try again</button>
                 </div>
                 <p
                     v-else-if="!customerDetail.bookings?.length"
                     class="rounded-xl bg-stone-50 px-4 py-8 text-center text-sm text-stone-600"
-                >Abhi is customer ki booking history nahi hai.</p>
+                >No booking history for this customer yet.</p>
                 <ul v-else class="grid gap-3">
                     <li
                         v-for="booking in customerDetail.bookings"
@@ -2580,7 +2580,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                 <section class="grid gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
                     <p class="text-xs font-bold">Public catalogue photo</p>
                     <img v-if="(itemEditImagePreview || (items.find((item) => item.id === editingItemId)?.image_url && !removeItemImage)) && !editPhotoBroken" :src="itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url || ''" alt="Current item photo" class="aspect-[4/3] w-full rounded-xl object-cover" @error="editPhotoBroken = true">
-                    <div v-else-if="editPhotoBroken && (itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url)" class="grid aspect-[4/3] w-full place-content-center justify-items-center gap-2 rounded-xl bg-emerald-50 text-emerald-900 sm:max-w-xs" role="img" aria-label="Current item photo load nahi hui"><span class="text-5xl" aria-hidden="true">{{ items.find((item) => item.id === editingItemId)?.type === 'budwood' ? '🪴' : '🌱' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Photo load nahi hui</span></div>
+                    <div v-else-if="editPhotoBroken && (itemEditImagePreview || items.find((item) => item.id === editingItemId)?.image_url)" class="grid aspect-[4/3] w-full place-content-center justify-items-center gap-2 rounded-xl bg-emerald-50 text-emerald-900 sm:max-w-xs" role="img" aria-label="Current item photo failed to load"><span class="text-5xl" aria-hidden="true">{{ items.find((item) => item.id === editingItemId)?.type === 'budwood' ? '🪴' : '🌱' }}</span><span class="rounded-full bg-white/80 px-3 py-1 text-xs font-semibold">Photo failed to load</span></div>
                     <label class="grid gap-1 text-xs font-semibold">{{ itemEditImage || items.find((item) => item.id === editingItemId)?.image_url ? 'Replace photo' : 'Add photo' }}
                         <input ref="itemEditImageInput" type="file" accept="image/jpeg,image/png,image/webp" class="min-h-11 rounded-lg border border-stone-300 bg-white p-2 text-sm font-normal" @change="setItemImage($event, true)">
                     </label>

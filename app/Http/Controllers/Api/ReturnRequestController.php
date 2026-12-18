@@ -49,7 +49,7 @@ class ReturnRequestController extends Controller
         if ($data['action'] === 'approve') {
             if ($returnRequest->status !== 'requested') {
                 throw ValidationException::withMessages([
-                    'action' => 'Sirf requested status wali return hi approve ho sakti hai.',
+                    'action' => 'Only requested returns can be approved.',
                 ]);
             }
 
@@ -62,7 +62,7 @@ class ReturnRequestController extends Controller
         } else {
             if (! in_array($returnRequest->status, ['requested', 'approved'], true)) {
                 throw ValidationException::withMessages([
-                    'action' => 'Yeh return request ab reject nahi ho sakti.',
+                    'action' => 'This return request can no longer be rejected.',
                 ]);
             }
 
@@ -85,7 +85,7 @@ class ReturnRequestController extends Controller
 
             if (! in_array($lockedReturn->status, ['requested', 'approved'], true)) {
                 throw ValidationException::withMessages([
-                    'status' => 'Sirf requested ya approved return ko receive kiya ja sakta hai.',
+                    'status' => 'Only requested or approved returns can be marked as received.',
                 ]);
             }
 
@@ -101,13 +101,13 @@ class ReturnRequestController extends Controller
 
                 if (! $returnItem instanceof ReturnRequestItem) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.return_request_item_id" => 'Return item nahi mila.',
+                        "items.{$index}.return_request_item_id" => 'Return item not found.',
                     ]);
                 }
 
                 if ($restocked + $damaged !== $returnItem->quantity) {
                     throw ValidationException::withMessages([
-                        "items.{$index}.restocked_qty" => "Restocked + Damaged quantity {$returnItem->quantity} ke barabar honi chahiye.",
+                        "items.{$index}.restocked_qty" => "Restocked + Damaged quantity must equal {$returnItem->quantity}.",
                     ]);
                 }
 
@@ -146,7 +146,7 @@ class ReturnRequestController extends Controller
 
         if (! in_array($returnRequest->status, ['approved', 'received'], true)) {
             throw ValidationException::withMessages([
-                'status' => 'Refund karne se pehle return ko approve ya receive karein.',
+                'status' => 'Please approve or receive the return before issuing a refund.',
             ]);
         }
 

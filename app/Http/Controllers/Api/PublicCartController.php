@@ -32,7 +32,7 @@ class PublicCartController extends Controller
 
         if (! $nursery->online_orders_enabled) {
             throw ValidationException::withMessages([
-                'cart' => 'Is nursery par online ordering abhi band hai.',
+                'cart' => 'Online ordering is currently disabled for this nursery.',
             ]);
         }
 
@@ -43,7 +43,7 @@ class PublicCartController extends Controller
 
         if (! $item instanceof NurseryItem) {
             throw ValidationException::withMessages([
-                'nursery_item_id' => 'Yeh item abhi available nahi hai.',
+                'nursery_item_id' => 'This item is currently unavailable.',
             ]);
         }
 
@@ -56,7 +56,7 @@ class PublicCartController extends Controller
 
         if ($newQuantity > $available) {
             throw ValidationException::withMessages([
-                'quantity' => "{$item->describe()}: sirf {$available} available hain.",
+                'quantity' => "{$item->describe()}: only {$available} available.",
             ]);
         }
 
@@ -98,7 +98,7 @@ class PublicCartController extends Controller
 
         if (! $item instanceof NurseryItem) {
             throw ValidationException::withMessages([
-                'quantity' => 'Yeh item ab available nahi hai. Isse cart se hata dein.',
+                'quantity' => 'This item is no longer available. Please remove it from your cart.',
             ]);
         }
 
@@ -106,7 +106,7 @@ class PublicCartController extends Controller
 
         if ($quantity > $available) {
             throw ValidationException::withMessages([
-                'quantity' => "{$item->describe()}: sirf {$available} available hain.",
+                'quantity' => "{$item->describe()}: only {$available} available.",
             ]);
         }
 

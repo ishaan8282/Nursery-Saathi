@@ -109,7 +109,7 @@ class UserController extends Controller
 
         if ($user->id === $request->user()->id && ! (bool) $data['is_active']) {
             throw ValidationException::withMessages([
-                'is_active' => 'Aap apna khud ka Super Admin account suspend nahi kar sakte.',
+                'is_active' => 'You cannot suspend your own Super Admin account.',
             ]);
         }
 

@@ -106,7 +106,7 @@ class CustomerOrderController extends Controller
 
             if (! in_array($lockedBooking->status, ['new', 'confirmed', 'pending_payment'], true)) {
                 throw ValidationException::withMessages([
-                    'status' => 'Yeh order ab cancel nahi ho sakta.',
+                    'status' => 'This order can no longer be cancelled.',
                 ]);
             }
 
@@ -121,7 +121,7 @@ class CustomerOrderController extends Controller
             if ($remainingPaid > 0) {
                 if ($lockedBooking->payment_method !== 'razorpay') {
                     throw ValidationException::withMessages([
-                        'status' => 'Paid order refund ke liye kripya nursery se sampark karein.',
+                        'status' => 'Please contact the nursery to process a refund for this paid order.',
                     ]);
                 }
 
