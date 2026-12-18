@@ -29,6 +29,7 @@ class Booking extends Model
         'shipping_address',
         'payment_method',
         'payment_status',
+        'gateway_order_id',
         'expires_at',
         'total',
     ];
@@ -57,7 +58,17 @@ class Booking extends Model
 
     public function payments(): HasMany
     {
-        return $this->hasMany(BookingPayment::class);
+        return $this->hasMany(BookingPayment::class)->where('type', 'payment');
+    }
+
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(BookingPayment::class)->where('type', 'refund');
+    }
+
+    public function returnRequests(): HasMany
+    {
+        return $this->hasMany(ReturnRequest::class);
     }
 
     protected function casts(): array

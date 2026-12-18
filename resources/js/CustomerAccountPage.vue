@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { openRazorpayCheckout, type RazorpayCheckoutPayload } from './razorpay';
 
 interface CustomerUser {
     id: number;
@@ -35,7 +36,7 @@ interface CustomerOrder {
     expected_delivery_date: string | null;
     delivered_at: string | null;
     requirement_notes: string | null;
-    status: 'new' | 'confirmed' | 'delivered' | 'cancelled';
+    status: 'new' | 'confirmed' | 'pending_payment' | 'delivered' | 'cancelled';
     source: string;
     fulfillment_type: 'pickup' | 'delivery' | null;
     delivery_fee: string;
@@ -44,9 +45,36 @@ interface CustomerOrder {
     payment_status: string;
     total: string;
     paid: string;
+    refunded?: string;
     due: string;
     nursery?: { id: number; name: string; slug: string; phone: string | null; address: string | null };
     lines?: OrderLine[];
+}
+
+interface CustomerReturnItem {
+    id: number;
+    booking_line_id: number;
+    item_description: string;
+    ordered_quantity: number;
+    quantity: number;
+    restocked_qty: number;
+    damaged_qty: number;
+    line_refund_amount: string;
+}
+
+interface CustomerReturnRequest {
+    id: number;
+    return_number: string;
+    status: 'requested' | 'approved' | 'rejected' | 'received' | 'refunded';
+    reason: string;
+    customer_notes: string | null;
+    manager_notes: string | null;
+    requested_refund_amount: string;
+    refunded_amount: string;
+    created_at?: string;
+    nursery?: { id: number; name: string; slug: string; phone: string | null } | null;
+    booking?: { id: number; order_number: string | null; total: string; payment_method: string | null; payment_status: string };
+    items?: CustomerReturnItem[];
 }
 
 interface Page<T> {
@@ -55,16 +83,17 @@ interface Page<T> {
 }
 
 const currentPath = ref(window.location.pathname);
-const section = computed<'overview' | 'orders' | 'profile' | 'security'>(() => {
+const section = computed<'overview' | 'orders' | 'returns' | 'profile' | 'security'>(() => {
     const match = currentPath.value.match(/^\/account(?:\/([^/]+))?/);
     const seg = match?.[1] ?? 'overview';
-    if (seg === 'orders' || seg === 'profile' || seg === 'security') return seg;
+    if (seg === 'orders' || seg === 'returns' || seg === 'profile' || seg === 'security') return seg;
     return 'overview';
 });
 
 const menuItems = [
     { key: 'overview', label: 'Overview', icon: '🏠', href: '/account' },
     { key: 'orders', label: 'My Orders', icon: '📦', href: '/account/orders' },
+    { key: 'returns', label: 'Returns', icon: '↩️', href: '/account/returns' },
     { key: 'profile', label: 'My Profile', icon: '👤', href: '/account/profile' },
     { key: 'security', label: 'Password', icon: '🔒', href: '/account/security' },
 ];
@@ -88,8 +117,19 @@ const orders = ref<CustomerOrder[]>([]);
 const ordersPage = ref(1);
 const ordersLastPage = ref(1);
 const ordersTotal = ref(0);
-const ordersStatus = ref<'all' | 'confirmed' | 'delivered' | 'cancelled'>('all');
+const ordersStatus = ref<'all' | 'pending_payment' | 'confirmed' | 'delivered' | 'cancelled'>('all');
 const ordersSearch = ref('');
+
+// Returns state
+const returns = ref<CustomerReturnRequest[]>([]);
+const returnsPage = ref(1);
+const returnsLastPage = ref(1);
+const returningOrder = ref<CustomerOrder | null>(null);
+const returnForm = reactive({
+    reason: 'damaged_in_transit' as 'damaged_in_transit' | 'wrong_variety' | 'quality_issue' | 'other',
+    customer_notes: '',
+    quantities: {} as Record<number, number>,
+});
 
 // Profile edit form
 const profileForm = reactive({
@@ -206,10 +246,23 @@ async function loadOrders(page = 1): Promise<void> {
     }
 }
 
+async function loadReturns(page = 1): Promise<void> {
+    try {
+        const result = await request<Page<CustomerReturnRequest>>(`/api/customer/returns?page=${page}`);
+        returns.value = result.data;
+        returnsPage.value = result.meta.current_page;
+        returnsLastPage.value = result.meta.last_page;
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : 'Returns load nahi hue.';
+    }
+}
+
 async function loadSectionData(): Promise<void> {
     if (!user.value) return;
     if (section.value === 'overview' || section.value === 'orders') {
         await loadOrders(1);
+    } else if (section.value === 'returns') {
+        await loadReturns(1);
     }
 }
 
@@ -263,13 +316,87 @@ async function savePassword(): Promise<void> {
     }
 }
 
+async function retryOrderPayment(order: CustomerOrder): Promise<void> {
+    if (!order.nursery?.slug) return;
+    saving.value = true;
+    errorMessage.value = '';
+    try {
+        const retryResponse = await request<{ data: CustomerOrder; razorpay: RazorpayCheckoutPayload }>(
+            `/api/customer/orders/${order.id}/razorpay/retry`,
+            { method: 'POST' },
+        );
+        const paymentResponse = await openRazorpayCheckout(retryResponse.razorpay);
+        await request(`/api/public/nurseries/${encodeURIComponent(order.nursery.slug)}/payments/razorpay/verify`, {
+            method: 'POST',
+            body: JSON.stringify({
+                booking_id: order.id,
+                ...paymentResponse,
+            }),
+        });
+        showSuccess(`Order ${order.order_number ?? `#${order.id}`} ka payment confirm ho gaya.`);
+        await loadAccount();
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+    } finally {
+        saving.value = false;
+    }
+}
+
+function openReturnModal(order: CustomerOrder): void {
+    returningOrder.value = order;
+    returnForm.reason = 'damaged_in_transit';
+    returnForm.customer_notes = '';
+    const qtyMap: Record<number, number> = {};
+    for (const line of order.lines ?? []) {
+        qtyMap[line.id] = line.quantity;
+    }
+    returnForm.quantities = qtyMap;
+    errorMessage.value = '';
+}
+
+async function submitReturnRequest(): Promise<void> {
+    if (!returningOrder.value) return;
+    const selectedItems = (returningOrder.value.lines ?? [])
+        .map((line) => ({ booking_line_id: line.id, quantity: Number(returnForm.quantities[line.id] ?? 0) }))
+        .filter((entry) => entry.quantity > 0);
+
+    if (selectedItems.length === 0) {
+        errorMessage.value = 'Kam se kam 1 item ki return quantity select karein.';
+        return;
+    }
+
+    saving.value = true;
+    errorMessage.value = '';
+    try {
+        await request(`/api/customer/orders/${returningOrder.value.id}/returns`, {
+            method: 'POST',
+            body: JSON.stringify({
+                reason: returnForm.reason,
+                customer_notes: returnForm.customer_notes || null,
+                items: selectedItems,
+            }),
+        });
+        returningOrder.value = null;
+        showSuccess('Return request submit ho gayi hai. Nursery review ke baad update milega.');
+        navigateTo('/account/returns');
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : 'Return request submit nahi hui.';
+    } finally {
+        saving.value = false;
+    }
+}
+
 async function cancelOrder(order: CustomerOrder): Promise<void> {
-    if (!window.confirm(`Order ${order.order_number ?? `#${order.id}`} cancel karein?`)) return;
+    const isPaidOnline = Number(order.paid) > 0 && order.payment_method === 'razorpay';
+    const message = isPaidOnline
+        ? `Order ${order.order_number ?? `#${order.id}`} cancel karke ₹${formatInr(order.paid)} Razorpay par refund karein?`
+        : `Order ${order.order_number ?? `#${order.id}`} cancel karein?`;
+    if (!window.confirm(message)) return;
     saving.value = true;
     errorMessage.value = '';
     try {
         await request(`/api/customer/orders/${order.id}/cancel`, { method: 'POST' });
-        showSuccess(`Order ${order.order_number ?? `#${order.id}`} cancel ho gaya.`);
+        showSuccess(isPaidOnline ? `Order cancel ho gaya aur ₹${formatInr(order.paid)} refund process ho gaya.` : `Order ${order.order_number ?? `#${order.id}`} cancel ho gaya.`);
         await loadAccount();
     } catch (error) {
         errorMessage.value = error instanceof Error ? error.message : 'Order cancel nahi hua.';
@@ -472,6 +599,7 @@ onBeforeUnmount(() => {
                             <input v-model="ordersSearch" type="search" placeholder="Search ORD-... ya nursery name" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm" @input="searchOrders">
                             <select v-model="ordersStatus" class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-sm" @change="loadOrders(1)">
                                 <option value="all">All status</option>
+                                <option value="pending_payment">Pending payment</option>
                                 <option value="confirmed">Confirmed</option>
                                 <option value="delivered">Delivered</option>
                                 <option value="cancelled">Cancelled</option>
@@ -507,17 +635,31 @@ onBeforeUnmount(() => {
                                     <div class="flex flex-wrap gap-3 text-xs text-stone-600">
                                         <span>Total: <b class="text-stone-950">₹{{ formatInr(order.total) }}</b></span>
                                         <span>Paid: <b class="text-emerald-900">₹{{ formatInr(order.paid) }}</b></span>
+                                        <span v-if="Number(order.refunded ?? 0) > 0">Refunded: <b class="text-amber-900">₹{{ formatInr(order.refunded ?? 0) }}</b></span>
                                         <span>Due: <b>₹{{ formatInr(order.due) }}</b></span>
                                     </div>
-                                    <div class="flex gap-2">
+                                    <div class="flex flex-wrap gap-2">
+                                        <button
+                                            v-if="order.status === 'pending_payment' && order.payment_method === 'razorpay'"
+                                            type="button"
+                                            :disabled="saving"
+                                            class="min-h-9 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white"
+                                            @click="retryOrderPayment(order)"
+                                        >Pay now</button>
+                                        <button
+                                            v-if="order.status === 'delivered' && (order.lines?.length ?? 0) > 0"
+                                            type="button"
+                                            class="min-h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-950"
+                                            @click="openReturnModal(order)"
+                                        >Request return</button>
                                         <a v-if="order.nursery?.phone" :href="`tel:${order.nursery.phone}`" class="inline-flex min-h-9 items-center rounded-lg border border-stone-300 px-3 text-xs font-bold">Call nursery</a>
                                         <button
-                                            v-if="(order.status === 'new' || order.status === 'confirmed') && Number(order.paid) === 0"
+                                            v-if="(order.status === 'new' || order.status === 'confirmed' || order.status === 'pending_payment') && (Number(order.paid) === 0 || order.payment_method === 'razorpay')"
                                             type="button"
                                             :disabled="saving"
                                             class="min-h-9 rounded-lg border border-red-200 px-3 text-xs font-bold text-red-800 hover:bg-red-50"
                                             @click="cancelOrder(order)"
-                                        >Cancel order</button>
+                                        >{{ Number(order.paid) > 0 ? 'Cancel & refund' : 'Cancel order' }}</button>
                                     </div>
                                 </div>
                             </li>
@@ -530,6 +672,39 @@ onBeforeUnmount(() => {
                                 <button type="button" :disabled="ordersPage >= ordersLastPage" class="rounded-lg border px-3 py-1.5 font-bold" @click="loadOrders(ordersPage + 1)">Next</button>
                             </div>
                         </nav>
+                    </section>
+                </section>
+
+                <!-- MY RETURNS -->
+                <section v-else-if="section === 'returns'" class="grid gap-5">
+                    <div>
+                        <h1 class="text-3xl font-bold tracking-tight">My Returns & Refunds</h1>
+                        <p class="mt-1 text-sm text-stone-600">Return requests aur refund status yahan track karein.</p>
+                    </div>
+                    <section class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
+                        <p v-if="returns.length === 0" class="py-10 text-center text-sm text-stone-600">Abhi aapki koi return request nahi hai.</p>
+                        <ul v-else class="grid gap-3">
+                            <li v-for="ret in returns" :key="ret.id" class="grid gap-2.5 rounded-2xl border border-stone-200 p-4 text-sm">
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div>
+                                        <p class="font-bold text-stone-950">{{ ret.return_number }} · Order {{ ret.booking?.order_number ?? `#${ret.booking?.id}` }}</p>
+                                        <p class="text-xs text-stone-600">{{ ret.nursery?.name }} · Reason: <span class="capitalize">{{ ret.reason.replaceAll('_', ' ') }}</span></p>
+                                    </div>
+                                    <span class="rounded-full px-2.5 py-1 text-xs font-bold capitalize" :class="ret.status === 'rejected' ? 'bg-red-100 text-red-900' : ret.status === 'refunded' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-950'">{{ ret.status }}</span>
+                                </div>
+                                <ul v-if="ret.items?.length" class="grid gap-1 rounded-xl bg-stone-50 p-3 text-xs text-stone-700">
+                                    <li v-for="item in ret.items" :key="item.id" class="flex justify-between gap-2">
+                                        <span>{{ item.item_description }} × {{ item.quantity }}</span>
+                                        <span v-if="ret.status === 'received' || ret.status === 'refunded'">Restocked: {{ item.restocked_qty }} · Damaged: {{ item.damaged_qty }}</span>
+                                    </li>
+                                </ul>
+                                <p v-if="ret.manager_notes" class="text-xs text-stone-600"><b>Nursery note:</b> {{ ret.manager_notes }}</p>
+                                <div class="flex flex-wrap justify-between border-t border-stone-100 pt-2 text-xs text-stone-700">
+                                    <span>Requested refund: <b>₹{{ formatInr(ret.requested_refund_amount) }}</b></span>
+                                    <span v-if="Number(ret.refunded_amount) > 0" class="font-bold text-emerald-900">Refunded: ₹{{ formatInr(ret.refunded_amount) }}</span>
+                                </div>
+                            </li>
+                        </ul>
                     </section>
                 </section>
 
@@ -565,6 +740,54 @@ onBeforeUnmount(() => {
                     </form>
                 </section>
             </main>
+        </div>
+
+        <!-- Request Return Modal -->
+        <div v-if="returningOrder" class="fixed inset-0 z-50 grid place-items-center bg-stone-950/50 p-4" role="dialog" aria-modal="true" @click.self="returningOrder = null">
+            <form class="grid max-h-[88vh] w-full max-w-lg gap-4 overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6" @submit.prevent="submitReturnRequest">
+                <div class="flex items-start justify-between gap-3 border-b pb-3">
+                    <div>
+                        <h2 class="text-lg font-extrabold text-stone-950">Return Request</h2>
+                        <p class="text-xs text-stone-600">Order {{ returningOrder.order_number ?? `#${returningOrder.id}` }} · {{ returningOrder.nursery?.name }}</p>
+                    </div>
+                    <button type="button" class="grid size-9 place-items-center rounded-xl border text-lg font-bold" @click="returningOrder = null">×</button>
+                </div>
+
+                <label class="grid gap-1 text-xs font-bold">Return reason *
+                    <select v-model="returnForm.reason" class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-sm font-normal">
+                        <option value="damaged_in_transit">Plants damaged in transit</option>
+                        <option value="wrong_variety">Wrong variety delivered</option>
+                        <option value="quality_issue">Quality / health issue</option>
+                        <option value="other">Other</option>
+                    </select>
+                </label>
+
+                <div class="grid gap-2">
+                    <p class="text-xs font-bold">Kaunse items aur kitni quantity return karni hai?</p>
+                    <div v-for="line in returningOrder.lines" :key="line.id" class="flex items-center justify-between gap-3 rounded-xl border border-stone-200 p-3 text-sm">
+                        <div class="min-w-0">
+                            <p class="truncate font-bold">{{ line.item_description }}</p>
+                            <p class="text-xs text-stone-500">Ordered: {{ line.quantity }} × ₹{{ formatInr(line.rate) }}</p>
+                        </div>
+                        <input
+                            v-model.number="returnForm.quantities[line.id]"
+                            type="number"
+                            min="0"
+                            :max="line.quantity"
+                            class="min-h-10 w-20 rounded-lg border border-stone-300 px-2 text-center text-sm font-bold"
+                        >
+                    </div>
+                </div>
+
+                <label class="grid gap-1 text-xs font-bold">Notes (optional)
+                    <textarea v-model="returnForm.customer_notes" rows="2" maxlength="2000" placeholder="Problem detail mein likhein" class="rounded-xl border border-stone-300 px-3 py-2 text-sm font-normal"></textarea>
+                </label>
+
+                <div class="flex gap-2">
+                    <button type="button" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm font-bold" @click="returningOrder = null">Cancel</button>
+                    <button type="submit" :disabled="saving" class="min-h-11 flex-1 rounded-xl bg-emerald-800 px-4 text-sm font-bold text-white">{{ saving ? 'Submitting…' : 'Submit return request' }}</button>
+                </div>
+            </form>
         </div>
     </div>
 </template>

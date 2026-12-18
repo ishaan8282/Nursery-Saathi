@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BookingResource;
+use App\Http\Resources\ReturnRequestResource;
 use App\Models\Booking;
+use App\Models\ReturnRequest;
 use App\Models\Scopes\NurseryScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -53,5 +55,25 @@ class OrderController extends Controller
         }
 
         return BookingResource::collection($query->paginate($perPage));
+    }
+
+    public function returns(Request $request): AnonymousResourceCollection
+    {
+        $status = $request->string('status')->trim()->toString();
+        $perPage = min(max($request->integer('per_page', 15), 1), 100);
+
+        $query = ReturnRequest::withoutGlobalScope(NurseryScope::class)
+            ->with([
+                'booking' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class)
+                    ->with('nursery:id,name,slug,phone')
+                    ->withSum(['payments' => fn ($p) => $p->withoutGlobalScope(NurseryScope::class)], 'amount')
+                    ->withSum(['refunds' => fn ($r) => $r->withoutGlobalScope(NurseryScope::class)], 'amount'),
+                'customer' => fn ($customers) => $customers->withoutGlobalScope(NurseryScope::class)->select(['id', 'name', 'phone']),
+                'items.bookingLine' => fn ($lines) => $lines->withoutGlobalScope(NurseryScope::class),
+            ])
+            ->when(in_array($status, ['requested', 'approved', 'rejected', 'received', 'refunded'], true), fn (Builder $q): Builder => $q->where('status', $status))
+            ->orderByDesc('id');
+
+        return ReturnRequestResource::collection($query->paginate($perPage));
     }
 }

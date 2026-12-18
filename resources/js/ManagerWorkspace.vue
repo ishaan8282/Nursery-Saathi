@@ -13,15 +13,27 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     interface Payment { id: number; amount: string; paid_at: string; method: string; reference: string | null; notes: string | null }
     interface Booking {
         id: number; order_number: string | null; booking_date: string; expected_delivery_date: string | null; delivered_at: string | null;
-        requirement_notes: string | null; status: 'new' | 'confirmed' | 'delivered' | 'cancelled'; source: string;
+        requirement_notes: string | null; status: 'new' | 'confirmed' | 'pending_payment' | 'delivered' | 'cancelled'; source: string;
         fulfillment_type: 'pickup' | 'delivery' | null; delivery_fee: string; shipping_address: string | null;
-        payment_method: string | null; payment_status: string; total: string; paid: string; due: string;
+        payment_method: string | null; payment_status: string; total: string; paid: string; refunded?: string; due: string;
         customer: { id: number; name: string; phone: string }; lines: BookingLine[]; payments?: Payment[];
+    }
+    interface ReturnItemEntry {
+        id: number; booking_line_id: number; item_description: string; ordered_quantity: number;
+        quantity: number; restocked_qty: number; damaged_qty: number; line_refund_amount: string;
+    }
+    interface ReturnRequestEntry {
+        id: number; return_number: string; status: 'requested' | 'approved' | 'rejected' | 'received' | 'refunded';
+        reason: string; customer_notes: string | null; manager_notes: string | null;
+        requested_refund_amount: string; refunded_amount: string;
+        booking?: { id: number; order_number: string | null; total: string; payment_method: string | null; payment_status: string; paid: string; refunded: string };
+        customer?: { id: number; name: string; phone: string };
+        items: ReturnItemEntry[];
     }
     interface StoreSettings {
         online_orders_enabled: boolean; cod_enabled: boolean; pickup_enabled: boolean; delivery_enabled: boolean;
         delivery_fee: string; razorpay_enabled: boolean; razorpay_key_id: string | null;
-        has_razorpay_key_secret: boolean; has_razorpay_webhook_secret: boolean;
+        has_razorpay_key_secret: boolean; has_razorpay_webhook_secret: boolean; webhook_url?: string;
     }
     interface Page<T> { data: T[]; links: { next: string | null; prev: string | null }; meta: { current_page: number; last_page: number; total: number } }
     interface Report {
@@ -44,6 +56,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         { key: 'varieties', label: 'Varieties', icon: '🌱', href: '/app/manager/varieties' },
         { key: 'customers', label: 'Customers', icon: '👥', href: '/app/manager/customers' },
         { key: 'bookings', label: 'Bookings', icon: '🧾', href: '/app/manager/bookings' },
+        { key: 'returns', label: 'Returns & Refunds', icon: '↩️', href: '/app/manager/returns' },
         { key: 'reports', label: 'Sales reports', icon: '📊', href: '/app/manager/reports' },
         { key: 'settings', label: 'Store settings', icon: '🛒', href: '/app/manager/settings' },
     ];
@@ -122,6 +135,14 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
     const reportFrom = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10));
     const reportTo = ref(new Date().toISOString().slice(0, 10));
     const reportPage = ref(1);
+    const returnRequests = ref<ReturnRequestEntry[]>([]);
+    const returnsStatusFilter = ref('all');
+    const receivingReturnId = ref<number | null>(null);
+    const receiveForm = reactive({ manager_notes: '', items: {} as Record<number, { restocked_qty: number; damaged_qty: number }> });
+    const refundingReturnId = ref<number | null>(null);
+    const refundReturnForm = reactive({ amount: 0, method: 'razorpay' as 'razorpay' | 'cash' | 'upi' | 'bank_transfer' | 'other', reference: '', notes: '' });
+    const refundBookingId = ref<number | null>(null);
+    const refundBookingForm = reactive({ amount: 0, method: 'razorpay' as 'razorpay' | 'cash' | 'upi' | 'bank_transfer' | 'other', reference: '', notes: '' });
     const storeSettingsLoaded = ref(false);
     const storeSettingsForm = reactive({
         online_orders_enabled: true,
@@ -135,6 +156,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         razorpay_webhook_secret: '',
         has_razorpay_key_secret: false,
         has_razorpay_webhook_secret: false,
+        webhook_url: '',
     });
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestLoad = 0;
@@ -682,6 +704,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             storeSettingsForm.razorpay_webhook_secret = '';
             storeSettingsForm.has_razorpay_key_secret = s.has_razorpay_key_secret;
             storeSettingsForm.has_razorpay_webhook_secret = s.has_razorpay_webhook_secret;
+            storeSettingsForm.webhook_url = s.webhook_url ?? '';
             storeSettingsLoaded.value = true;
         } catch (error) {
             errorMessage.value = error instanceof Error ? error.message : 'Store settings load nahi hui.';
@@ -720,6 +743,129 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
         }
     }
 
+    async function loadReturns(): Promise<void> {
+        loading.value = true;
+        errorMessage.value = '';
+        try {
+            const query = returnsStatusFilter.value !== 'all' ? `?status=${encodeURIComponent(returnsStatusFilter.value)}` : '';
+            const response = await request<Page<ReturnRequestEntry>>(`/api/returns${query}`);
+            returnRequests.value = response.data;
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Return requests load nahi hui.';
+        } finally {
+            loading.value = false;
+        }
+    }
+
+    async function reviewReturn(entry: ReturnRequestEntry, action: 'approve' | 'reject'): Promise<void> {
+        const prompt = action === 'approve' ? `Return ${entry.return_number} approve karein?` : `Return ${entry.return_number} reject karein?`;
+        if (!window.confirm(prompt)) return;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/returns/${entry.id}/review`, { method: 'PATCH', body: JSON.stringify({ action }) });
+            showSuccess(`Return ${entry.return_number} ${action === 'approve' ? 'approve' : 'reject'} ho gayi.`);
+            await loadReturns();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Action fail ho gayi.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    function openReceiveReturn(entry: ReturnRequestEntry): void {
+        receivingReturnId.value = entry.id;
+        refundingReturnId.value = null;
+        receiveForm.manager_notes = entry.manager_notes ?? '';
+        const map: Record<number, { restocked_qty: number; damaged_qty: number }> = {};
+        for (const item of entry.items) {
+            map[item.id] = { restocked_qty: item.quantity, damaged_qty: 0 };
+        }
+        receiveForm.items = map;
+    }
+
+    async function submitReceiveReturn(entry: ReturnRequestEntry): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/returns/${entry.id}/receive`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    manager_notes: receiveForm.manager_notes || null,
+                    items: entry.items.map((item) => ({
+                        return_request_item_id: item.id,
+                        restocked_qty: Number(receiveForm.items[item.id]?.restocked_qty ?? 0),
+                        damaged_qty: Number(receiveForm.items[item.id]?.damaged_qty ?? 0),
+                    })),
+                }),
+            });
+            receivingReturnId.value = null;
+            showSuccess('Maal receive ho gaya; healthy stock wapas add ho gaya.');
+            await loadReturns();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Receive update nahi hua.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    function openReturnRefund(entry: ReturnRequestEntry): void {
+        refundingReturnId.value = entry.id;
+        receivingReturnId.value = null;
+        const paidBalance = Math.max(0, Number(entry.booking?.paid ?? 0) - Number(entry.booking?.refunded ?? 0));
+        refundReturnForm.amount = Math.min(Number(entry.requested_refund_amount), paidBalance || Number(entry.requested_refund_amount));
+        refundReturnForm.method = entry.booking?.payment_method === 'razorpay' ? 'razorpay' : 'cash';
+        refundReturnForm.reference = '';
+        refundReturnForm.notes = `Refund for ${entry.return_number}`;
+    }
+
+    async function submitReturnRefund(entry: ReturnRequestEntry): Promise<void> {
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/returns/${entry.id}/refund`, {
+                method: 'POST',
+                body: JSON.stringify(refundReturnForm),
+            });
+            refundingReturnId.value = null;
+            showSuccess('Refund issue ho gaya!');
+            await loadReturns();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Refund fail ho gaya.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
+    function openBookingRefund(booking: Booking): void {
+        refundBookingId.value = booking.id;
+        paymentBookingId.value = null;
+        const remainingPaid = Math.max(0, Number(booking.paid) - Number(booking.refunded ?? 0));
+        refundBookingForm.amount = remainingPaid;
+        refundBookingForm.method = booking.payment_method === 'razorpay' ? 'razorpay' : 'cash';
+        refundBookingForm.reference = '';
+        refundBookingForm.notes = `Cancelled order ${booking.order_number ?? `#${booking.id}`} refund`;
+    }
+
+    async function submitBookingRefund(): Promise<void> {
+        if (refundBookingId.value === null) return;
+        saving.value = true;
+        errorMessage.value = '';
+        try {
+            await request(`/api/bookings/${refundBookingId.value}/refund`, {
+                method: 'POST',
+                body: JSON.stringify(refundBookingForm),
+            });
+            refundBookingId.value = null;
+            showSuccess('Refund save / process ho gaya.');
+            await loadBookings();
+        } catch (error) {
+            errorMessage.value = error instanceof Error ? error.message : 'Refund process nahi hua.';
+        } finally {
+            saving.value = false;
+        }
+    }
+
     async function loadSectionData(): Promise<void> {
         const requestId = ++sectionLoadId;
 
@@ -728,6 +874,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
             else if (section.value === 'varieties') await Promise.all([loadVarieties(), loadFruitTypes()]);
             else if (section.value === 'customers') await loadCustomers(1);
             else if (section.value === 'bookings') await Promise.all([loadBookingChoices(), loadBookings(1)]);
+            else if (section.value === 'returns') await loadReturns();
             else if (section.value === 'reports') await loadReport(1);
             else if (section.value === 'settings') await loadStoreSettings();
             else {
@@ -1542,6 +1689,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             >
                                 <option value="all">All bookings</option>
                                 <option value="new">New</option>
+                                <option value="pending_payment">Pending payment</option>
                                 <option value="confirmed">Confirmed</option>
                                 <option value="delivered">Delivered</option>
                                 <option value="cancelled">Cancelled</option>
@@ -1580,7 +1728,11 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                             v-if="booking.source === 'online'"
                                             class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900"
                                         >Online</span>
-                                        <span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status }}</span>
+                                        <span
+                                            class="rounded-full px-2.5 py-1 text-xs font-bold capitalize"
+                                            :class="booking.payment_status === 'paid' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-950'"
+                                        >{{ booking.payment_status }}</span>
+                                        <span class="rounded-full bg-stone-100 px-2.5 py-1 text-xs font-bold capitalize">{{ booking.status.replace('_', ' ') }}</span>
                                     </div>
                                 </div>
                                 <p
@@ -1596,7 +1748,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 <div class="grid grid-cols-3 gap-2 text-xs">
                                     <div class="rounded-lg bg-stone-50 p-2">Total<b class="mt-1 block">₹{{ formatInr(booking.total) }}</b></div>
                                     <div class="rounded-lg bg-emerald-50 p-2">Paid<b class="mt-1 block">₹{{ formatInr(booking.paid) }}</b></div>
-                                    <div class="rounded-lg bg-amber-50 p-2">Due<b class="mt-1 block">₹{{ formatInr(booking.due) }}</b></div>
+                                    <div class="rounded-lg bg-amber-50 p-2">
+                                        {{ Number(booking.refunded ?? 0) > 0 ? 'Refunded' : 'Due' }}
+                                        <b class="mt-1 block">₹{{ formatInr(Number(booking.refunded ?? 0) > 0 ? (booking.refunded ?? 0) : booking.due) }}</b>
+                                    </div>
                                 </div>
                                 <div
                                     v-if="booking.requirement_notes"
@@ -1615,7 +1770,7 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                         class="min-h-10 rounded-lg bg-emerald-800 px-3 text-xs font-bold text-white"
                                         @click="updateBookingStatus(booking, 'delivered')"
                                     >Mark delivered</button><button
-                                        v-if="booking.status === 'new' || booking.status === 'confirmed'"
+                                        v-if="booking.status === 'new' || booking.status === 'confirmed' || booking.status === 'pending_payment'"
                                         type="button"
                                         :disabled="saving"
                                         class="min-h-10 rounded-lg border border-red-200 px-3 text-xs font-bold text-red-800"
@@ -1625,7 +1780,33 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                         type="button"
                                         class="min-h-10 rounded-lg border border-stone-300 px-3 text-xs font-bold"
                                         @click="openPayment(booking)"
-                                    >Record payment</button></div>
+                                    >Record payment</button><button
+                                        v-if="booking.status === 'cancelled' && Number(booking.paid) - Number(booking.refunded ?? 0) > 0"
+                                        type="button"
+                                        class="min-h-10 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-950"
+                                        @click="openBookingRefund(booking)"
+                                    >Issue refund</button></div>
+                                <form
+                                    v-if="refundBookingId === booking.id"
+                                    class="grid gap-2 rounded-xl bg-amber-50 p-3 sm:grid-cols-2"
+                                    @submit.prevent="submitBookingRefund"
+                                >
+                                    <label class="grid gap-1 text-xs font-bold">Refund Amount (₹)<input v-model.number="refundBookingForm.amount" type="number" min="0.01" step="0.01" required class="min-h-10 rounded-lg border bg-white px-3 text-base font-normal"></label>
+                                    <label class="grid gap-1 text-xs font-bold">Method
+                                        <select v-model="refundBookingForm.method" class="min-h-10 rounded-lg border bg-white px-3">
+                                            <option v-if="booking.payment_method === 'razorpay'" value="razorpay">Razorpay Auto-Refund</option>
+                                            <option value="cash">Cash</option>
+                                            <option value="upi">UPI</option>
+                                            <option value="bank_transfer">Bank transfer</option>
+                                            <option value="other">Other</option>
+                                        </select>
+                                    </label>
+                                    <label class="grid gap-1 text-xs font-bold sm:col-span-2">Notes<input v-model="refundBookingForm.notes" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal"></label>
+                                    <div class="flex gap-2 sm:col-span-2">
+                                        <button type="submit" :disabled="saving" class="min-h-10 flex-1 rounded-lg bg-emerald-800 font-bold text-white">{{ saving ? 'Processing…' : 'Confirm refund' }}</button>
+                                        <button type="button" class="min-h-10 rounded-lg border bg-white px-3 font-bold" @click="refundBookingId = null">Close</button>
+                                    </div>
+                                </form>
                                 <form
                                     v-if="paymentBookingId === booking.id"
                                     class="grid gap-2 rounded-xl bg-stone-50 p-3 sm:grid-cols-2"
@@ -1684,6 +1865,96 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                 >Next</button></div>
                         </nav>
                     </section>
+                </section>
+
+                <section
+                    v-else-if="section === 'returns'"
+                    class="grid content-start gap-5"
+                >
+                    <div class="flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                            <h1 class="text-3xl font-bold">Returns & Refunds</h1>
+                            <p class="mt-1 text-sm text-stone-600">Customer return requests inspect karein, healthy stock wapas jodein aur Razorpay / manual refund issue karein.</p>
+                        </div>
+                        <select v-model="returnsStatusFilter" class="min-h-11 rounded-xl border bg-white px-3 text-sm" @change="loadReturns()">
+                            <option value="all">All returns</option>
+                            <option value="requested">Requested</option>
+                            <option value="approved">Approved</option>
+                            <option value="received">Received</option>
+                            <option value="refunded">Refunded</option>
+                            <option value="rejected">Rejected</option>
+                        </select>
+                    </div>
+
+                    <div v-if="loading" class="py-10 text-center text-stone-600">Returns load ho rahi hain…</div>
+                    <p v-else-if="returnRequests.length === 0" class="rounded-3xl border border-stone-200 bg-white py-10 text-center text-sm text-stone-600">Abhi koi return request nahi hai.</p>
+                    <ul v-else class="grid gap-3">
+                        <li v-for="entry in returnRequests" :key="entry.id" class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                            <div class="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                    <p class="font-bold text-stone-950">{{ entry.return_number }} · Order {{ entry.booking?.order_number ?? `#${entry.booking?.id}` }}</p>
+                                    <p class="text-xs text-stone-600">{{ entry.customer?.name }} ({{ entry.customer?.phone }}) · Reason: <span class="capitalize">{{ entry.reason.replaceAll('_', ' ') }}</span></p>
+                                </div>
+                                <span class="rounded-full px-2.5 py-1 text-xs font-bold capitalize" :class="entry.status === 'rejected' ? 'bg-red-100 text-red-900' : entry.status === 'refunded' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-950'">{{ entry.status }}</span>
+                            </div>
+
+                            <ul class="grid gap-1 rounded-xl bg-stone-50 p-3 text-sm text-stone-700">
+                                <li v-for="item in entry.items" :key="item.id" class="flex flex-wrap justify-between gap-2">
+                                    <span>{{ item.item_description }} × {{ item.quantity }}</span>
+                                    <span class="text-xs text-stone-600">
+                                        <template v-if="entry.status === 'received' || entry.status === 'refunded'">Restocked: {{ item.restocked_qty }} · Damaged: {{ item.damaged_qty }}</template>
+                                        <template v-else>₹{{ formatInr(item.line_refund_amount) }}</template>
+                                    </span>
+                                </li>
+                            </ul>
+
+                            <p v-if="entry.customer_notes" class="text-xs text-stone-600"><b>Customer note:</b> {{ entry.customer_notes }}</p>
+                            <div class="flex flex-wrap gap-4 text-xs text-stone-700">
+                                <span>Requested refund: <b>₹{{ formatInr(entry.requested_refund_amount) }}</b></span>
+                                <span>Order Paid: <b>₹{{ formatInr(entry.booking?.paid ?? 0) }}</b></span>
+                                <span v-if="Number(entry.refunded_amount) > 0" class="font-bold text-emerald-900">Refunded: ₹{{ formatInr(entry.refunded_amount) }}</span>
+                            </div>
+
+                            <div class="flex flex-wrap gap-2">
+                                <button v-if="entry.status === 'requested'" type="button" :disabled="saving" class="min-h-10 rounded-xl bg-emerald-800 px-3.5 text-xs font-bold text-white" @click="reviewReturn(entry, 'approve')">Approve</button>
+                                <button v-if="entry.status === 'requested' || entry.status === 'approved'" type="button" :disabled="saving" class="min-h-10 rounded-xl border border-emerald-800 px-3.5 text-xs font-bold text-emerald-900" @click="openReceiveReturn(entry)">Receive & restock</button>
+                                <button v-if="(entry.status === 'approved' || entry.status === 'received') && Number(entry.booking?.paid ?? 0) - Number(entry.booking?.refunded ?? 0) > 0" type="button" :disabled="saving" class="min-h-10 rounded-xl bg-amber-700 px-3.5 text-xs font-bold text-white" @click="openReturnRefund(entry)">Issue refund</button>
+                                <button v-if="entry.status === 'requested' || entry.status === 'approved'" type="button" :disabled="saving" class="min-h-10 rounded-xl border border-red-200 px-3.5 text-xs font-bold text-red-800" @click="reviewReturn(entry, 'reject')">Reject</button>
+                            </div>
+
+                            <form v-if="receivingReturnId === entry.id" class="grid gap-3 rounded-2xl bg-stone-50 p-4" @submit.prevent="submitReceiveReturn(entry)">
+                                <p class="text-xs font-bold">Har item mein batayein kitne healthy plants wapas stock mein add honge aur kitne damaged hain:</p>
+                                <div v-for="item in entry.items" :key="item.id" class="grid gap-2 rounded-xl border bg-white p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
+                                    <span class="text-sm font-bold">{{ item.item_description }} (Qty: {{ item.quantity }})</span>
+                                    <label class="grid gap-1 text-[11px] font-bold">Restock<input v-model.number="receiveForm.items[item.id].restocked_qty" type="number" min="0" :max="item.quantity" class="min-h-9 rounded-lg border px-2 text-sm font-normal"></label>
+                                    <label class="grid gap-1 text-[11px] font-bold">Damaged<input v-model.number="receiveForm.items[item.id].damaged_qty" type="number" min="0" :max="item.quantity" class="min-h-9 rounded-lg border px-2 text-sm font-normal"></label>
+                                </div>
+                                <input v-model="receiveForm.manager_notes" placeholder="Inspection note (optional)" class="min-h-10 rounded-lg border bg-white px-3 text-sm">
+                                <div class="flex gap-2">
+                                    <button type="submit" :disabled="saving" class="min-h-10 flex-1 rounded-lg bg-emerald-800 text-sm font-bold text-white">{{ saving ? 'Saving…' : 'Confirm receive & update stock' }}</button>
+                                    <button type="button" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-bold" @click="receivingReturnId = null">Close</button>
+                                </div>
+                            </form>
+
+                            <form v-if="refundingReturnId === entry.id" class="grid gap-2 rounded-2xl bg-amber-50 p-4 sm:grid-cols-2" @submit.prevent="submitReturnRefund(entry)">
+                                <label class="grid gap-1 text-xs font-bold">Refund Amount (₹)<input v-model.number="refundReturnForm.amount" type="number" min="0.01" step="0.01" required class="min-h-10 rounded-lg border bg-white px-3 text-base font-normal"></label>
+                                <label class="grid gap-1 text-xs font-bold">Method
+                                    <select v-model="refundReturnForm.method" class="min-h-10 rounded-lg border bg-white px-3">
+                                        <option v-if="entry.booking?.payment_method === 'razorpay'" value="razorpay">Razorpay Auto-Refund</option>
+                                        <option value="cash">Cash</option>
+                                        <option value="upi">UPI</option>
+                                        <option value="bank_transfer">Bank transfer</option>
+                                        <option value="other">Other</option>
+                                    </select>
+                                </label>
+                                <label class="grid gap-1 text-xs font-bold sm:col-span-2">Notes<input v-model="refundReturnForm.notes" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal"></label>
+                                <div class="flex gap-2 sm:col-span-2">
+                                    <button type="submit" :disabled="saving" class="min-h-10 flex-1 rounded-lg bg-emerald-800 font-bold text-white">{{ saving ? 'Refunding…' : 'Process refund' }}</button>
+                                    <button type="button" class="min-h-10 rounded-lg border bg-white px-3 font-bold" @click="refundingReturnId = null">Close</button>
+                                </div>
+                            </form>
+                        </li>
+                    </ul>
                 </section>
 
                 <section
@@ -1902,12 +2173,12 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                             <div class="grid gap-2 rounded-2xl bg-stone-50 p-3.5 text-xs text-stone-600">
                                 <label class="flex min-h-10 items-center gap-2.5 text-sm font-semibold text-stone-900">
                                     <input v-model="storeSettingsForm.razorpay_enabled" type="checkbox" class="size-5">
-                                    Razorpay Online Payment (Phase 2 mein checkout par active hoga)
+                                    Razorpay Online Payment (UPI · Card · NetBanking)
                                 </label>
                                 <div v-if="storeSettingsForm.razorpay_enabled" class="grid gap-2 pt-1">
                                     <label class="grid gap-1 font-bold text-stone-700">
                                         Razorpay Key ID
-                                        <input v-model="storeSettingsForm.razorpay_key_id" type="text" placeholder="rzp_live_..." class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
+                                        <input v-model="storeSettingsForm.razorpay_key_id" type="text" placeholder="rzp_live_... ya rzp_test_..." class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
                                     </label>
                                     <label class="grid gap-1 font-bold text-stone-700">
                                         Razorpay Key Secret {{ storeSettingsForm.has_razorpay_key_secret ? '(Saved — badalne ke liye naya daalein)' : '' }}
@@ -1917,6 +2188,10 @@ interface Variety { id: number; fruit_type: string; name: string; is_active: boo
                                         Razorpay Webhook Secret {{ storeSettingsForm.has_razorpay_webhook_secret ? '(Saved)' : '(Optional)' }}
                                         <input v-model="storeSettingsForm.razorpay_webhook_secret" type="password" autocomplete="new-password" placeholder="••••••••" class="min-h-10 rounded-lg border bg-white px-3 text-sm font-normal">
                                     </label>
+                                    <div v-if="storeSettingsForm.webhook_url" class="rounded-lg border border-stone-200 bg-white p-2.5">
+                                        <p class="font-bold text-stone-700">Webhook URL (Razorpay Dashboard mein paste karein):</p>
+                                        <code class="mt-1 block break-all text-[11px] text-emerald-900">{{ storeSettingsForm.webhook_url }}</code>
+                                    </div>
                                 </div>
                             </div>
                         </div>

@@ -53,6 +53,7 @@ class PublicMarketplaceController extends Controller
                 'pickup_enabled' => $nursery->pickup_enabled,
                 'delivery_enabled' => $nursery->delivery_enabled,
                 'delivery_fee' => number_format((float) $nursery->delivery_fee, 2, '.', ''),
+                'razorpay_enabled' => $nursery->razorpay_enabled && $nursery->razorpay_key_id !== null && $nursery->razorpay_key_secret !== null,
                 'live_items_count' => (int) ($nurseryCounts[$nursery->id] ?? 0),
             ])
             ->values();

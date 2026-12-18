@@ -8,6 +8,7 @@ use App\Models\Booking;
 use App\Models\BookingLine;
 use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
+use App\Services\RazorpayGatewayService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -16,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerOrderController extends Controller
 {
+    public function __construct(public RazorpayGatewayService $razorpayGateway) {}
+
     public function index(Request $request): AnonymousResourceCollection
     {
         $user = $request->user();
@@ -32,11 +35,17 @@ class CustomerOrderController extends Controller
             ->withSum([
                 'payments' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
             ], 'amount')
+            ->withSum([
+                'refunds' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
+            ], 'amount')
+            ->withSum([
+                'refunds' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
+            ], 'amount')
             ->whereHas('customer', fn (Builder $customers): Builder => $customers
                 ->withoutGlobalScope(NurseryScope::class)
                 ->where('user_id', $user->id))
             ->when($nurserySlug !== '', fn (Builder $query): Builder => $query->whereHas('nursery', fn (Builder $nurseries): Builder => $nurseries->where('slug', $nurserySlug)))
-            ->when(in_array($status, ['new', 'confirmed', 'delivered', 'cancelled'], true), fn (Builder $query): Builder => $query->where('status', $status))
+            ->when(in_array($status, ['new', 'confirmed', 'pending_payment', 'delivered', 'cancelled'], true), fn (Builder $query): Builder => $query->where('status', $status))
             ->when($search !== '', fn (Builder $query): Builder => $query->where(function (Builder $inner) use ($search): void {
                 $inner->where('order_number', 'like', '%'.$search.'%')
                     ->orWhereHas('nursery', fn (Builder $nurseries): Builder => $nurseries
@@ -63,6 +72,12 @@ class CustomerOrderController extends Controller
             ->withSum([
                 'payments' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
             ], 'amount')
+            ->withSum([
+                'refunds' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
+            ], 'amount')
+            ->withSum([
+                'refunds' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
+            ], 'amount')
             ->whereKey($bookingId)
             ->whereHas('customer', fn (Builder $customers): Builder => $customers
                 ->withoutGlobalScope(NurseryScope::class)
@@ -85,7 +100,7 @@ class CustomerOrderController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array($lockedBooking->status, ['new', 'confirmed'], true)) {
+            if (! in_array($lockedBooking->status, ['new', 'confirmed', 'pending_payment'], true)) {
                 throw ValidationException::withMessages([
                     'status' => 'Yeh order ab cancel nahi ho sakta.',
                 ]);
@@ -94,14 +109,29 @@ class CustomerOrderController extends Controller
             $paidAmount = (float) $lockedBooking->payments()
                 ->withoutGlobalScope(NurseryScope::class)
                 ->sum('amount');
+            $refundedAmount = (float) $lockedBooking->refunds()
+                ->withoutGlobalScope(NurseryScope::class)
+                ->sum('amount');
+            $remainingPaid = max(0, $paidAmount - $refundedAmount);
 
-            if ($paidAmount > 0) {
-                throw ValidationException::withMessages([
-                    'status' => 'Paid order cancel karne ke liye kripya nursery se sampark karein.',
-                ]);
+            if ($remainingPaid > 0) {
+                if ($lockedBooking->payment_method !== 'razorpay') {
+                    throw ValidationException::withMessages([
+                        'status' => 'Paid order refund ke liye kripya nursery se sampark karein.',
+                    ]);
+                }
+
+                $this->razorpayGateway->issueRefund(
+                    $lockedBooking,
+                    $remainingPaid,
+                    'razorpay',
+                    $user->id,
+                    null,
+                    'Customer cancelled order before delivery',
+                );
             }
 
-            if ($lockedBooking->status === 'confirmed') {
+            if (in_array($lockedBooking->status, ['confirmed', 'pending_payment'], true)) {
                 $lines = BookingLine::withoutGlobalScope(NurseryScope::class)
                     ->where('booking_id', $lockedBooking->id)
                     ->orderBy('nursery_item_id')
@@ -131,6 +161,8 @@ class CustomerOrderController extends Controller
             'lines' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
         ])->loadSum([
             'payments' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
+        ], 'amount')->loadSum([
+            'refunds' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
         ], 'amount');
 
         return new BookingResource($booking);

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { openRazorpayCheckout, type RazorpayCheckoutPayload } from './razorpay';
 
 interface NurserySummary {
     id: number;
@@ -142,7 +143,7 @@ const checkoutForm = reactive({
     shipping_address: '',
     expected_delivery_date: '',
     requirement_notes: '',
-    payment_method: 'cod' as 'cod',
+    payment_method: 'cod' as 'cod' | 'razorpay',
 });
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -227,7 +228,7 @@ function showCartNotice(message: string): void {
 function canOrderFromNursery(nursery: NurserySummary): boolean {
     return Boolean(
         nursery.online_orders_enabled
-        && nursery.cod_enabled
+        && (nursery.cod_enabled || nursery.razorpay_enabled)
         && (nursery.pickup_enabled || nursery.delivery_enabled),
     );
 }
@@ -436,6 +437,11 @@ function syncDefaultFulfillmentType(): void {
     } else if (checkoutForm.fulfillment_type === 'delivery' && !store.delivery_enabled && store.pickup_enabled) {
         checkoutForm.fulfillment_type = 'pickup';
     }
+    if (checkoutForm.payment_method === 'razorpay' && !store.razorpay_enabled && store.cod_enabled) {
+        checkoutForm.payment_method = 'cod';
+    } else if (checkoutForm.payment_method === 'cod' && !store.cod_enabled && store.razorpay_enabled) {
+        checkoutForm.payment_method = 'razorpay';
+    }
 }
 
 async function loadMyOrders(): Promise<void> {
@@ -555,13 +561,48 @@ function closeCartDrawer(): void {
     document.body.style.overflow = '';
 }
 
-async function submitCheckout(): Promise<void> {
-    if (!activeCartNursery.value) return;
+async function verifyAndConfirmMarketplaceRazorpay(nurserySlug: string, bookingId: number, razorpayPayload: RazorpayCheckoutPayload): Promise<void> {
+    const paymentResponse = await openRazorpayCheckout(razorpayPayload);
+    const verified = await apiRequest<{ data: PlacedOrder }>(
+        `/api/public/nurseries/${encodeURIComponent(nurserySlug)}/payments/razorpay/verify`,
+        {
+            method: 'POST',
+            body: JSON.stringify({
+                booking_id: bookingId,
+                ...paymentResponse,
+            }),
+        },
+    );
+    placedOrder.value = verified.data;
+}
+
+async function retryPlacedOrderPayment(): Promise<void> {
+    if (!placedOrder.value) return;
+    const slug = placedOrder.value.nursery?.slug ?? activeCartNursery.value?.slug;
+    if (!slug) return;
     cartBusy.value = true;
     cartError.value = '';
     try {
-        const payload = await apiRequest<{ data: PlacedOrder }>(
-            `/api/public/nurseries/${encodeURIComponent(activeCartNursery.value.slug)}/checkout`,
+        const response = await apiRequest<{ data: PlacedOrder; razorpay: RazorpayCheckoutPayload }>(
+            `/api/customer/orders/${placedOrder.value.id}/razorpay/retry`,
+            { method: 'POST' },
+        );
+        await verifyAndConfirmMarketplaceRazorpay(slug, response.data.id, response.razorpay);
+    } catch (error) {
+        cartError.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+    } finally {
+        cartBusy.value = false;
+    }
+}
+
+async function submitCheckout(): Promise<void> {
+    if (!activeCartNursery.value) return;
+    const nurserySlug = activeCartNursery.value.slug;
+    cartBusy.value = true;
+    cartError.value = '';
+    try {
+        const payload = await apiRequest<{ data: PlacedOrder; razorpay?: RazorpayCheckoutPayload }>(
+            `/api/public/nurseries/${encodeURIComponent(nurserySlug)}/checkout`,
             {
                 method: 'POST',
                 body: JSON.stringify({
@@ -575,13 +616,21 @@ async function submitCheckout(): Promise<void> {
                 }),
             },
         );
-        placedOrder.value = payload.data;
+        placedOrder.value = { ...payload.data, nursery: payload.data.nursery ?? { id: 0, name: activeCartNursery.value.name, slug: nurserySlug, phone: null } };
         drawerView.value = 'success';
         setStoredCartNursery(null);
         cart.value = null;
         checkoutForm.requirement_notes = '';
         checkoutForm.expected_delivery_date = '';
         await loadMarketplace(currentPage.value);
+
+        if (payload.razorpay) {
+            try {
+                await verifyAndConfirmMarketplaceRazorpay(nurserySlug, payload.data.id, payload.razorpay);
+            } catch (paymentError) {
+                cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment complete nahi hui. Retry karein.';
+            }
+        }
     } catch (error) {
         cartError.value = error instanceof Error ? error.message : 'Order place nahi hua. Dobara try karein.';
     } finally {
@@ -1054,6 +1103,17 @@ onBeforeUnmount(() => {
                             </button>
                         </div>
                         <label v-if="checkoutForm.fulfillment_type === 'delivery'" class="grid gap-1 text-xs font-bold">Delivery address *<textarea v-model="checkoutForm.shipping_address" required rows="3" class="rounded-xl border border-stone-300 px-3 py-2 text-base font-normal"></textarea></label>
+                        <div class="grid gap-2">
+                            <p class="text-xs font-bold">Payment Method *</p>
+                            <div class="grid gap-2 sm:grid-cols-2">
+                                <button v-if="activeStore?.razorpay_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.payment_method === 'razorpay' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.payment_method = 'razorpay'">
+                                    <b class="block text-sm">Pay Online</b><span class="text-xs text-stone-600">UPI · Card · NetBanking</span>
+                                </button>
+                                <button v-if="activeStore?.cod_enabled" type="button" class="rounded-xl border p-3 text-left" :class="checkoutForm.payment_method === 'cod' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300'" @click="checkoutForm.payment_method = 'cod'">
+                                    <b class="block text-sm">{{ checkoutForm.fulfillment_type === 'pickup' ? 'Pay at Nursery' : 'Cash on Delivery' }}</b><span class="text-xs text-stone-600">Cash / UPI on delivery</span>
+                                </button>
+                            </div>
+                        </div>
                         <div class="grid gap-1 rounded-2xl bg-emerald-50 p-4 text-sm">
                             <div class="flex justify-between"><span>Subtotal</span><span>₹{{ formatInr(cart?.subtotal ?? 0) }}</span></div>
                             <div class="flex justify-between"><span>Delivery fee</span><span>{{ checkoutDeliveryFee > 0 ? `₹${formatInr(checkoutDeliveryFee)}` : 'Free' }}</span></div>
@@ -1062,10 +1122,11 @@ onBeforeUnmount(() => {
                     </form>
 
                     <div v-else-if="drawerView === 'success' && placedOrder" class="grid gap-4 py-4">
-                        <div class="rounded-2xl bg-emerald-50 p-5 text-center">
-                            <span class="mx-auto grid size-14 place-items-center rounded-full bg-emerald-800 text-2xl text-white">✓</span>
-                            <h3 class="mt-3 text-xl font-extrabold text-emerald-950">Order Confirm Ho Gaya!</h3>
-                            <p class="mt-1 text-sm text-emerald-900">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                        <div class="rounded-2xl p-5 text-center" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-50' : 'bg-emerald-50'">
+                            <span class="mx-auto grid size-14 place-items-center rounded-full text-2xl text-white" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-600' : 'bg-emerald-800'">{{ placedOrder.status === 'pending_payment' ? '⏳' : '✓' }}</span>
+                            <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">{{ placedOrder.status === 'pending_payment' ? 'Payment Pending Hai' : 'Order Confirm Ho Gaya!' }}</h3>
+                            <p class="mt-1 text-sm text-stone-700">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                            <button v-if="placedOrder.status === 'pending_payment'" type="button" :disabled="cartBusy" class="mt-3 min-h-11 rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white" @click="retryPlacedOrderPayment">{{ cartBusy ? 'Opening Razorpay…' : 'Complete Online Payment' }}</button>
                         </div>
                     </div>
 

@@ -12,11 +12,15 @@ use App\Http\Controllers\Api\CustomerAuthController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\CustomerOrderController;
 use App\Http\Controllers\Api\CustomerProfileController;
+use App\Http\Controllers\Api\CustomerReturnController;
 use App\Http\Controllers\Api\NurseryItemController;
 use App\Http\Controllers\Api\PublicCartController;
 use App\Http\Controllers\Api\PublicCheckoutController;
 use App\Http\Controllers\Api\PublicMarketplaceController;
 use App\Http\Controllers\Api\PublicNurseryController;
+use App\Http\Controllers\Api\RazorpayPaymentController;
+use App\Http\Controllers\Api\RazorpayWebhookController;
+use App\Http\Controllers\Api\ReturnRequestController;
 use App\Http\Controllers\Api\SalesReportController;
 use App\Http\Controllers\Api\StoreSettingsController;
 use App\Http\Controllers\Api\VarietyController;
@@ -32,6 +36,7 @@ Route::middleware('web')->group(function (): void {
     Route::delete('public/nurseries/{slug}/cart/items/{cartItem}', [PublicCartController::class, 'removeItem'])->name('api.public.cart.items.destroy');
     Route::delete('public/nurseries/{slug}/cart', [PublicCartController::class, 'clear'])->name('api.public.cart.clear');
     Route::middleware(['auth:sanctum', 'role:customer'])->post('public/nurseries/{slug}/checkout', [PublicCheckoutController::class, 'store'])->name('api.public.checkout.store');
+    Route::middleware(['auth:sanctum', 'role:customer'])->post('public/nurseries/{slug}/payments/razorpay/verify', [RazorpayPaymentController::class, 'verify'])->name('api.public.payments.razorpay.verify');
 
     Route::middleware('throttle:login')->group(function (): void {
         Route::post('/login', [AuthController::class, 'login'])->name('api.login');
@@ -48,6 +53,9 @@ Route::middleware('web')->group(function (): void {
         Route::get('orders', [CustomerOrderController::class, 'index'])->name('api.customer.orders.index');
         Route::get('orders/{booking}', [CustomerOrderController::class, 'show'])->name('api.customer.orders.show');
         Route::post('orders/{booking}/cancel', [CustomerOrderController::class, 'cancel'])->name('api.customer.orders.cancel');
+        Route::post('orders/{booking}/razorpay/retry', [RazorpayPaymentController::class, 'retry'])->name('api.customer.orders.razorpay.retry');
+        Route::get('returns', [CustomerReturnController::class, 'index'])->name('api.customer.returns.index');
+        Route::post('orders/{booking}/returns', [CustomerReturnController::class, 'store'])->name('api.customer.returns.store');
     });
 
     Route::middleware(['auth:sanctum', 'role:super_admin,manager'])->group(function (): void {
@@ -66,6 +74,7 @@ Route::middleware('web')->group(function (): void {
         Route::get('users/{user}', [AdminUserController::class, 'show'])->name('api.admin.users.show');
         Route::patch('users/{user}', [AdminUserController::class, 'update'])->name('api.admin.users.update');
         Route::get('orders', [AdminOrderController::class, 'index'])->name('api.admin.orders.index');
+        Route::get('returns', [AdminOrderController::class, 'returns'])->name('api.admin.returns.index');
         Route::apiResource('nurseries', NurseryController::class)->only(['index', 'show', 'store', 'update', 'destroy']);
         Route::get('nurseries/{nursery}/items', [NurseryController::class, 'items'])->name('api.admin.nurseries.items.index');
         Route::patch('nurseries/{nursery}/items/{item}', [NurseryController::class, 'toggleItem'])->name('api.admin.nurseries.items.update');
@@ -92,9 +101,16 @@ Route::middleware('web')->group(function (): void {
         Route::post('bookings', [BookingController::class, 'store'])->name('api.bookings.store');
         Route::patch('bookings/{booking}/status', [BookingController::class, 'updateStatus'])->name('api.bookings.status.update');
         Route::post('bookings/{booking}/payments', [BookingController::class, 'storePayment'])->name('api.bookings.payments.store');
+        Route::post('bookings/{booking}/refund', [BookingController::class, 'storeRefund'])->name('api.bookings.refund.store');
+        Route::get('returns', [ReturnRequestController::class, 'index'])->name('api.returns.index');
+        Route::patch('returns/{returnRequest}/review', [ReturnRequestController::class, 'review'])->name('api.returns.review');
+        Route::post('returns/{returnRequest}/receive', [ReturnRequestController::class, 'receive'])->name('api.returns.receive');
+        Route::post('returns/{returnRequest}/refund', [ReturnRequestController::class, 'refund'])->name('api.returns.refund');
         Route::get('reports/sales/export', [SalesReportController::class, 'export'])->name('api.reports.sales.export');
         Route::get('reports/sales', [SalesReportController::class, 'index'])->name('api.reports.sales.index');
         Route::get('store-settings', [StoreSettingsController::class, 'show'])->name('api.store-settings.show');
         Route::patch('store-settings', [StoreSettingsController::class, 'update'])->name('api.store-settings.update');
     });
 });
+
+Route::post('webhooks/razorpay/{nursery}', [RazorpayWebhookController::class, 'handle'])->name('api.webhooks.razorpay');

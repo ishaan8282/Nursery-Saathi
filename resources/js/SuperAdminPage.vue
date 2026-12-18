@@ -234,6 +234,14 @@ const ordersTotal = ref(0);
 const ordersSourceFilter = ref<'all' | 'online' | 'manual'>('all');
 const ordersStatusFilter = ref<'all' | 'new' | 'confirmed' | 'delivered' | 'cancelled'>('all');
 const ordersSearch = ref('');
+const ordersMonitorTab = ref<'orders' | 'returns'>('orders');
+const globalReturns = ref<{
+    id: number; return_number: string; status: string; reason: string;
+    requested_refund_amount: string; refunded_amount: string;
+    nursery?: { id: number; name: string } | null;
+    booking?: { id: number; order_number: string | null };
+    customer?: { id: number; name: string; phone: string };
+}[]>([]);
 
 // Varieties state
 const varietyNurseries = ref<Nursery[]>([]);
@@ -801,6 +809,19 @@ function searchGlobalOrders(): void {
     searchTimer = setTimeout(() => {
         void loadGlobalOrders(1);
     }, 300);
+}
+
+async function loadGlobalReturns(): Promise<void> {
+    loading.value = true;
+    errorMessage.value = '';
+    try {
+        const result = await request<Page<typeof globalReturns.value[number]>>('/api/admin/returns');
+        globalReturns.value = result.data;
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : 'Returns load nahi hue.';
+    } finally {
+        loading.value = false;
+    }
 }
 
 // Varieties
@@ -1521,12 +1542,39 @@ onBeforeUnmount(() => {
 
                 <!-- GLOBAL ORDERS SECTION -->
                 <section v-else-if="isOrdersPage" class="grid content-start gap-5">
-                    <div>
-                        <p class="text-sm font-semibold text-emerald-800">Platform Monitor</p>
-                        <h1 class="mt-1 text-3xl font-bold tracking-tight">All Orders & Bookings</h1>
-                        <p class="mt-1 text-sm text-stone-600">{{ ordersTotal }} records across all nurseries</p>
+                    <div class="flex flex-wrap items-end justify-between gap-3">
+                        <div>
+                            <p class="text-sm font-semibold text-emerald-800">Platform Monitor</p>
+                            <h1 class="mt-1 text-3xl font-bold tracking-tight">All Orders & Returns</h1>
+                            <p class="mt-1 text-sm text-stone-600">{{ ordersMonitorTab === 'orders' ? `${ordersTotal} orders across all nurseries` : `${globalReturns.length} return requests` }}</p>
+                        </div>
+                        <div class="flex gap-1.5 rounded-xl bg-stone-200/70 p-1">
+                            <button type="button" class="min-h-10 rounded-lg px-3.5 text-xs font-bold" :class="ordersMonitorTab === 'orders' ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-700'" @click="ordersMonitorTab = 'orders'; loadGlobalOrders(1)">Orders</button>
+                            <button type="button" class="min-h-10 rounded-lg px-3.5 text-xs font-bold" :class="ordersMonitorTab === 'returns' ? 'bg-white text-emerald-950 shadow-sm' : 'text-stone-700'" @click="ordersMonitorTab = 'returns'; loadGlobalReturns()">Returns & Refunds</button>
+                        </div>
                     </div>
-                    <section class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+
+                    <section v-if="ordersMonitorTab === 'returns'" class="grid gap-3 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+                        <div v-if="loading" class="py-10 text-center text-stone-600">Returns load ho rahi hain…</div>
+                        <p v-else-if="globalReturns.length === 0" class="py-8 text-center text-sm text-stone-600">Abhi koi return request nahi hai.</p>
+                        <ul v-else class="grid gap-3">
+                            <li v-for="ret in globalReturns" :key="ret.id" class="grid gap-2 rounded-2xl border border-stone-200 p-4 text-sm">
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div>
+                                        <p class="font-bold">{{ ret.return_number }} · Order {{ ret.booking?.order_number ?? `#${ret.booking?.id}` }}</p>
+                                        <p class="text-xs text-stone-600">{{ ret.nursery?.name }} · {{ ret.customer?.name }} ({{ ret.customer?.phone }}) · <span class="capitalize">{{ ret.reason.replaceAll('_', ' ') }}</span></p>
+                                    </div>
+                                    <span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold capitalize text-amber-950">{{ ret.status }}</span>
+                                </div>
+                                <div class="flex justify-between border-t border-stone-100 pt-2 text-xs text-stone-700">
+                                    <span>Requested: <b>₹{{ formatInr(ret.requested_refund_amount) }}</b></span>
+                                    <span>Refunded: <b class="text-emerald-900">₹{{ formatInr(ret.refunded_amount) }}</b></span>
+                                </div>
+                            </li>
+                        </ul>
+                    </section>
+
+                    <section v-else class="grid gap-4 rounded-3xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
                         <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_10rem]">
                             <input v-model="ordersSearch" type="search" placeholder="Search ORD-..., customer, ya phone" class="min-h-11 rounded-xl border border-stone-300 px-4 text-sm" @input="searchGlobalOrders">
                             <select v-model="ordersSourceFilter" class="min-h-11 rounded-xl border border-stone-300 bg-white px-3 text-sm" @change="loadGlobalOrders(1)">

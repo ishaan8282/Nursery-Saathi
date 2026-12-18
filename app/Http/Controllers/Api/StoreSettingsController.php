@@ -70,6 +70,7 @@ class StoreSettingsController extends Controller
             'razorpay_key_id' => $nursery->razorpay_key_id,
             'has_razorpay_key_secret' => $nursery->razorpay_key_secret !== null && $nursery->razorpay_key_secret !== '',
             'has_razorpay_webhook_secret' => $nursery->razorpay_webhook_secret !== null && $nursery->razorpay_webhook_secret !== '',
+            'webhook_url' => route('api.webhooks.razorpay', ['nursery' => $nursery->id]),
         ];
     }
 }

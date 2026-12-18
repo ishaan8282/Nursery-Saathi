@@ -1,5 +1,6 @@
 <script setup lang="ts">
     import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+    import { openRazorpayCheckout, type RazorpayCheckoutPayload } from './razorpay';
 
     interface PublicNursery {
         name: string;
@@ -121,7 +122,7 @@
         shipping_address: '',
         expected_delivery_date: '',
         requirement_notes: '',
-        payment_method: 'cod' as 'cod',
+        payment_method: 'cod' as 'cod' | 'razorpay',
     });
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
     let latestRequest = 0;
@@ -132,7 +133,7 @@
     const activeTypeCount = computed(() => typeCounts.value[selectedType.value]);
     const canOrderOnline = computed(() => Boolean(
         nursery.value?.online_orders_enabled
-        && nursery.value?.cod_enabled
+        && (nursery.value?.cod_enabled || nursery.value?.razorpay_enabled)
         && (nursery.value?.pickup_enabled || nursery.value?.delivery_enabled),
     ));
     const checkoutDeliveryFee = computed(() => {
@@ -276,6 +277,11 @@
             checkoutForm.fulfillment_type = 'delivery';
         } else if (checkoutForm.fulfillment_type === 'delivery' && !nursery.value.delivery_enabled && nursery.value.pickup_enabled) {
             checkoutForm.fulfillment_type = 'pickup';
+        }
+        if (checkoutForm.payment_method === 'razorpay' && !nursery.value.razorpay_enabled && nursery.value.cod_enabled) {
+            checkoutForm.payment_method = 'cod';
+        } else if (checkoutForm.payment_method === 'cod' && !nursery.value.cod_enabled && nursery.value.razorpay_enabled) {
+            checkoutForm.payment_method = 'razorpay';
         }
     }
 
@@ -490,11 +496,43 @@
         document.body.style.overflow = '';
     }
 
+    async function verifyAndConfirmRazorpay(bookingId: number, razorpayPayload: RazorpayCheckoutPayload): Promise<void> {
+        const paymentResponse = await openRazorpayCheckout(razorpayPayload);
+        const verified = await cartRequest<{ data: PlacedOrder }>(
+            `/api/public/nurseries/${encodeURIComponent(props.slug)}/payments/razorpay/verify`,
+            {
+                method: 'POST',
+                body: JSON.stringify({
+                    booking_id: bookingId,
+                    ...paymentResponse,
+                }),
+            },
+        );
+        placedOrder.value = verified.data;
+    }
+
+    async function retryPlacedOrderPayment(): Promise<void> {
+        if (!placedOrder.value) return;
+        cartBusy.value = true;
+        cartError.value = '';
+        try {
+            const response = await cartRequest<{ data: PlacedOrder; razorpay: RazorpayCheckoutPayload }>(
+                `/api/customer/orders/${placedOrder.value.id}/razorpay/retry`,
+                { method: 'POST' },
+            );
+            await verifyAndConfirmRazorpay(response.data.id, response.razorpay);
+        } catch (error) {
+            cartError.value = error instanceof Error ? error.message : 'Payment verify nahi hui.';
+        } finally {
+            cartBusy.value = false;
+        }
+    }
+
     async function submitCheckout(): Promise<void> {
         cartBusy.value = true;
         cartError.value = '';
         try {
-            const payload = await cartRequest<{ data: PlacedOrder }>(
+            const payload = await cartRequest<{ data: PlacedOrder; razorpay?: RazorpayCheckoutPayload }>(
                 `/api/public/nurseries/${encodeURIComponent(props.slug)}/checkout`,
                 {
                     method: 'POST',
@@ -514,6 +552,14 @@
             checkoutForm.requirement_notes = '';
             checkoutForm.expected_delivery_date = '';
             await Promise.all([loadCart(), loadPage(currentPage.value)]);
+
+            if (payload.razorpay) {
+                try {
+                    await verifyAndConfirmRazorpay(payload.data.id, payload.razorpay);
+                } catch (paymentError) {
+                    cartError.value = paymentError instanceof Error ? paymentError.message : 'Payment complete nahi hui. Retry karein.';
+                }
+            }
         } catch (error) {
             cartError.value = error instanceof Error ? error.message : 'Order place nahi hua. Dobara try karein.';
         } finally {
@@ -1512,11 +1558,30 @@
                             ></textarea>
                         </label>
 
-                        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-3.5 text-sm">
-                            <p class="text-xs font-bold uppercase tracking-wide text-stone-500">Payment Method</p>
-                            <p class="mt-1 font-bold text-stone-950">
-                                {{ checkoutForm.fulfillment_type === 'pickup' ? 'Pay at Nursery (Cash / UPI)' : 'Cash on Delivery (COD)' }}
-                            </p>
+                        <div class="grid gap-2">
+                            <p class="text-xs font-bold text-stone-800">Payment Method *</p>
+                            <div class="grid gap-2 sm:grid-cols-2">
+                                <button
+                                    v-if="nursery?.razorpay_enabled"
+                                    type="button"
+                                    class="grid gap-0.5 rounded-xl border p-3 text-left transition"
+                                    :class="checkoutForm.payment_method === 'razorpay' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300 bg-white'"
+                                    @click="checkoutForm.payment_method = 'razorpay'"
+                                >
+                                    <span class="text-sm font-bold text-stone-950">Pay Online</span>
+                                    <span class="text-xs text-stone-600">UPI · Card · NetBanking</span>
+                                </button>
+                                <button
+                                    v-if="nursery?.cod_enabled"
+                                    type="button"
+                                    class="grid gap-0.5 rounded-xl border p-3 text-left transition"
+                                    :class="checkoutForm.payment_method === 'cod' ? 'border-emerald-800 bg-emerald-50' : 'border-stone-300 bg-white'"
+                                    @click="checkoutForm.payment_method = 'cod'"
+                                >
+                                    <span class="text-sm font-bold text-stone-950">{{ checkoutForm.fulfillment_type === 'pickup' ? 'Pay at Nursery' : 'Cash on Delivery' }}</span>
+                                    <span class="text-xs text-stone-600">Cash / UPI on delivery</span>
+                                </button>
+                            </div>
                         </div>
 
                         <div class="grid gap-1.5 rounded-2xl bg-emerald-50 p-4 text-sm">
@@ -1539,16 +1604,26 @@
                         v-else-if="drawerView === 'success' && placedOrder"
                         class="grid gap-4 py-4"
                     >
-                        <div class="rounded-2xl bg-emerald-50 p-5 text-center">
-                            <span class="mx-auto grid size-14 place-items-center rounded-full bg-emerald-800 text-2xl text-white" aria-hidden="true">✓</span>
-                            <h3 class="mt-3 text-xl font-extrabold text-emerald-950">Order Confirm Ho Gaya!</h3>
-                            <p class="mt-1 text-sm text-emerald-900">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                        <div class="rounded-2xl p-5 text-center" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-50' : 'bg-emerald-50'">
+                            <span class="mx-auto grid size-14 place-items-center rounded-full text-2xl text-white" :class="placedOrder.status === 'pending_payment' ? 'bg-amber-600' : 'bg-emerald-800'" aria-hidden="true">{{ placedOrder.status === 'pending_payment' ? '⏳' : '✓' }}</span>
+                            <h3 class="mt-3 text-xl font-extrabold" :class="placedOrder.status === 'pending_payment' ? 'text-amber-950' : 'text-emerald-950'">
+                                {{ placedOrder.status === 'pending_payment' ? 'Payment Pending Hai' : 'Order Confirm Ho Gaya!' }}
+                            </h3>
+                            <p class="mt-1 text-sm text-stone-700">Order No: <b>{{ placedOrder.order_number }}</b></p>
+                            <button
+                                v-if="placedOrder.status === 'pending_payment'"
+                                type="button"
+                                :disabled="cartBusy"
+                                class="mt-3 min-h-11 rounded-xl bg-emerald-800 px-5 text-sm font-bold text-white"
+                                @click="retryPlacedOrderPayment"
+                            >{{ cartBusy ? 'Opening Razorpay…' : 'Complete Online Payment' }}</button>
                         </div>
                         <div class="grid gap-2 rounded-2xl border border-stone-200 p-4 text-sm">
-                            <p><b>Status:</b> <span class="capitalize">{{ placedOrder.status }}</span> (Stock reserve ho chuka hai)</p>
+                            <p><b>Status:</b> <span class="capitalize">{{ placedOrder.status.replace('_', ' ') }}</span></p>
+                            <p><b>Payment:</b> <span class="uppercase">{{ placedOrder.payment_method }}</span> · <span class="capitalize">{{ placedOrder.payment_status }}</span></p>
                             <p><b>Fulfillment:</b> {{ placedOrder.fulfillment_type === 'pickup' ? 'Self-Pickup from Nursery' : 'Home Delivery' }}</p>
                             <p v-if="placedOrder.shipping_address"><b>Address:</b> {{ placedOrder.shipping_address }}</p>
-                            <p><b>Total:</b> ₹{{ formatInr(placedOrder.total) }} ({{ placedOrder.payment_method?.toUpperCase() }})</p>
+                            <p><b>Total:</b> ₹{{ formatInr(placedOrder.total) }}</p>
                         </div>
                         <ul v-if="placedOrder.lines?.length" class="grid gap-1.5 rounded-2xl border border-stone-200 p-4 text-sm text-stone-700">
                             <li v-for="line in placedOrder.lines" :key="line.id" class="flex justify-between gap-2">

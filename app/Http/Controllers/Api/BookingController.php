@@ -7,12 +7,14 @@ use App\Http\Requests\Bookings\ListBookingsRequest;
 use App\Http\Requests\Bookings\StoreBookingPaymentRequest;
 use App\Http\Requests\Bookings\StoreBookingRequest;
 use App\Http\Requests\Bookings\UpdateBookingStatusRequest;
+use App\Http\Requests\Returns\IssueReturnRefundRequest;
 use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\BookingLine;
 use App\Models\BookingPayment;
 use App\Models\Customer;
 use App\Models\NurseryItem;
+use App\Services\RazorpayGatewayService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -21,12 +23,15 @@ use Illuminate\Validation\ValidationException;
 
 class BookingController extends Controller
 {
+    public function __construct(public RazorpayGatewayService $razorpayGateway) {}
+
     public function index(ListBookingsRequest $request): AnonymousResourceCollection
     {
         $filters = $request->validated();
         $query = Booking::query()
             ->with(['customer:id,name,phone', 'lines:id,booking_id,item_description,quantity,rate,line_total'])
             ->withSum('payments', 'amount')
+            ->withSum('refunds', 'amount')
             ->orderByDesc('booking_date')
             ->orderByDesc('id');
 
@@ -166,9 +171,9 @@ class BookingController extends Controller
                     $item->save();
                 }
             } else {
-                abort_unless(in_array($booking->status, ['new', 'confirmed'], true), 422, 'This booking cannot be cancelled.');
+                abort_unless(in_array($booking->status, ['new', 'confirmed', 'pending_payment'], true), 422, 'This booking cannot be cancelled.');
 
-                if ($booking->status === 'confirmed') {
+                if (in_array($booking->status, ['confirmed', 'pending_payment'], true)) {
                     foreach ($lines as $line) {
                         $item = $items->get($line->id);
                         abort_if($item->reserved_stock < $line->quantity, 422, 'Reserved stock booking se match nahi karta.');
@@ -212,6 +217,9 @@ class BookingController extends Controller
                 'nursery_id' => $lockedBooking->nursery_id,
                 'booking_id' => $lockedBooking->id,
                 'received_by_user_id' => $request->user()->id,
+                'type' => 'payment',
+                'status' => 'captured',
+                'gateway' => 'manual',
             ]);
 
             $newPaidCents = $paidCents + $amountCents;
@@ -222,7 +230,25 @@ class BookingController extends Controller
             return $payment;
         });
 
-        $booking->refresh()->load(['customer', 'lines', 'payments'])->loadSum('payments', 'amount');
+        $booking->refresh()->load(['customer', 'lines', 'payments'])->loadSum('payments', 'amount')->loadSum('refunds', 'amount');
+
+        return (new BookingResource($booking))->response()->setStatusCode(201);
+    }
+
+    public function storeRefund(IssueReturnRefundRequest $request, Booking $booking): JsonResponse
+    {
+        $data = $request->validated();
+
+        $this->razorpayGateway->issueRefund(
+            $booking,
+            (float) $data['amount'],
+            $data['method'],
+            $request->user()->id,
+            $data['reference'] ?? null,
+            $data['notes'] ?? 'Manager issued refund',
+        );
+
+        $booking->refresh()->load(['customer', 'lines', 'payments'])->loadSum('payments', 'amount')->loadSum('refunds', 'amount');
 
         return (new BookingResource($booking))->response()->setStatusCode(201);
     }

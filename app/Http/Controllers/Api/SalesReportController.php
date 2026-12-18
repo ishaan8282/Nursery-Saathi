@@ -37,6 +37,7 @@ class SalesReportController extends Controller
             ->whereBetween('booking_date', $bookingDateRange)
             ->whereIn('status', ['new', 'confirmed', 'delivered']);
         $pendingDues = max(0, (float) $pendingBookings->sum('total') - (float) BookingPayment::query()
+            ->where('type', 'payment')
             ->whereHas('booking', fn (Builder $query): Builder => $query
                 ->whereBetween('booking_date', $bookingDateRange)
                 ->whereIn('status', ['new', 'confirmed', 'delivered']))
@@ -81,9 +82,13 @@ class SalesReportController extends Controller
                         ->where('status', 'delivered')
                         ->whereBetween('delivered_at', $deliveredRange)
                         ->sum('total'), 2, '.', ''),
-                    'payments_received' => number_format((float) BookingPayment::query()
+                    'payments_received' => number_format(max(0, (float) BookingPayment::query()
+                        ->where('type', 'payment')
                         ->whereBetween('paid_at', $bookingDateRange)
-                        ->sum('amount'), 2, '.', ''),
+                        ->sum('amount') - (float) BookingPayment::query()
+                        ->where('type', 'refund')
+                        ->whereBetween('paid_at', $bookingDateRange)
+                        ->sum('amount')), 2, '.', ''),
                     'pending_dues' => number_format($pendingDues, 2, '.', ''),
                 ],
                 'monthly_bookings' => $monthlyBookings,

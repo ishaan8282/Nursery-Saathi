@@ -25,7 +25,7 @@ class CheckoutRequest extends FormRequest
             'shipping_address' => ['required_if:fulfillment_type,delivery', 'nullable', 'string', 'max:1000'],
             'expected_delivery_date' => ['nullable', 'date', 'after_or_equal:today'],
             'requirement_notes' => ['nullable', 'string', 'max:2000'],
-            'payment_method' => ['required', 'in:cod'],
+            'payment_method' => ['required', 'in:cod,razorpay'],
         ];
     }
 

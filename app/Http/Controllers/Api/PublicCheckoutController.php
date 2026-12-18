@@ -12,13 +12,17 @@ use App\Models\NurseryItem;
 use App\Models\Scopes\NurseryScope;
 use App\Models\User;
 use App\Services\PublicCartService;
+use App\Services\RazorpayGatewayService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class PublicCheckoutController extends Controller
 {
-    public function __construct(public PublicCartService $cartService) {}
+    public function __construct(
+        public PublicCartService $cartService,
+        public RazorpayGatewayService $razorpayGateway,
+    ) {}
 
     public function store(CheckoutRequest $request, string $slug): JsonResponse
     {
@@ -50,6 +54,12 @@ class PublicCheckoutController extends Controller
             ]);
         }
 
+        if ($data['payment_method'] === 'razorpay' && (! $nursery->razorpay_enabled || ! $nursery->razorpay_key_id || ! $nursery->razorpay_key_secret)) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Is nursery par online Razorpay payment abhi available nahi hai.',
+            ]);
+        }
+
         $cart = $this->cartService->findCart($request, $nursery);
 
         if ($cart === null) {
@@ -60,8 +70,9 @@ class PublicCheckoutController extends Controller
 
         /** @var User $user */
         $user = $request->user();
+        $isRazorpay = $data['payment_method'] === 'razorpay';
 
-        $booking = DB::transaction(function () use ($cart, $nursery, $data, $user): Booking {
+        [$booking, $customer] = DB::transaction(function () use ($cart, $nursery, $data, $user, $isRazorpay): array {
             $cartItems = $cart->items()->orderBy('nursery_item_id')->get();
 
             if ($cartItems->isEmpty()) {
@@ -178,13 +189,14 @@ class PublicCheckoutController extends Controller
                 'booking_date' => now()->toDateString(),
                 'expected_delivery_date' => $data['expected_delivery_date'] ?? null,
                 'requirement_notes' => $data['requirement_notes'] ?? null,
-                'status' => 'confirmed',
+                'status' => $isRazorpay ? 'pending_payment' : 'confirmed',
                 'source' => 'online',
                 'fulfillment_type' => $data['fulfillment_type'],
                 'delivery_fee' => number_format($deliveryFeeCents / 100, 2, '.', ''),
                 'shipping_address' => $shippingAddress,
                 'payment_method' => $data['payment_method'],
-                'payment_status' => 'unpaid',
+                'payment_status' => $isRazorpay ? 'pending' : 'unpaid',
+                'expires_at' => $isRazorpay ? now()->addMinutes(15) : null,
                 'total' => number_format($totalCents / 100, 2, '.', ''),
             ]);
 
@@ -208,9 +220,14 @@ class PublicCheckoutController extends Controller
                 $item->save();
             }
 
+            if ($isRazorpay) {
+                $razorpayOrder = $this->razorpayGateway->createOrder($nursery, $booking);
+                $booking->update(['gateway_order_id' => $razorpayOrder['id']]);
+            }
+
             $cart->items()->delete();
 
-            return $booking;
+            return [$booking, $customer];
         });
 
         $booking->load([
@@ -220,15 +237,21 @@ class PublicCheckoutController extends Controller
             'payments' => fn ($query) => $query->withoutGlobalScope(NurseryScope::class),
         ], 'amount');
 
+        $additional = [
+            'nursery' => [
+                'name' => $nursery->name,
+                'slug' => $nursery->slug,
+                'phone' => $nursery->phone,
+                'address' => $nursery->address,
+            ],
+        ];
+
+        if ($isRazorpay) {
+            $additional['razorpay'] = $this->razorpayGateway->checkoutPayload($nursery, $booking, $customer);
+        }
+
         return (new BookingResource($booking))
-            ->additional([
-                'nursery' => [
-                    'name' => $nursery->name,
-                    'slug' => $nursery->slug,
-                    'phone' => $nursery->phone,
-                    'address' => $nursery->address,
-                ],
-            ])
+            ->additional($additional)
             ->response()
             ->setStatusCode(201);
     }

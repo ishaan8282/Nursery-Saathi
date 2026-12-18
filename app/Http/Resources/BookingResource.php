@@ -15,6 +15,7 @@ class BookingResource extends JsonResource
     public function toArray(Request $request): array
     {
         $paid = (float) ($this->payments_sum_amount ?? 0);
+        $refunded = (float) ($this->refunds_sum_amount ?? 0);
 
         return [
             'id' => $this->id,
@@ -30,8 +31,11 @@ class BookingResource extends JsonResource
             'shipping_address' => $this->shipping_address,
             'payment_method' => $this->payment_method,
             'payment_status' => $this->payment_status ?? 'unpaid',
+            'gateway_order_id' => $this->gateway_order_id,
+            'expires_at' => $this->expires_at?->toISOString(),
             'total' => $this->total,
             'paid' => number_format($paid, 2, '.', ''),
+            'refunded' => number_format($refunded, 2, '.', ''),
             'due' => number_format(max(0, (float) $this->total - $paid), 2, '.', ''),
             'customer' => $this->whenLoaded('customer', fn (): array => [
                 'id' => $this->customer->id,
